@@ -1,1 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Intermediate artifacts (uploaded via GitHub Actions Artifacts)
+data/raw/*.json
+data/calc/*.json
+
+# OS / Editor
+.DS_Store
+*.swp
 
