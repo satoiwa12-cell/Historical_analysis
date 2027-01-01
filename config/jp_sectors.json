@@ -1,1 +1,126 @@
+{
+  "benchmark": {
+    "code": "0000",
+    "name": "TOPIX",
+    "yf_proxy": "1306.T"
+  },
+  "external_sources": {
+    "mof_jgb_csv": "https://www.mof.go.jp/english/policy/jgbs/interest_rate/jgbcme.csv",
+    "fred_series": {
+      "new_orders": "AMTMNO",
+      "inventories": "AMTMTI"
+    },
+    "yf_tickers": {
+      "usdjpy": "JPY=X",
+      "taiwan": "^TWII",
+      "hangseng": "^HSI",
+      "copper": "HG=F",
+      "oil": "CL=F",
+      "sox": "^SOX",
+      "bdry": "BDRY"
+    }
+  },
+  "scoring": {
+    "weights": {
+      "rrg_flow": 35,
+      "trigger_macro": 30,
+      "valuation_pbr": 20,
+      "external_cycle": 15
+    },
+    "pbr_thresholds": [
+      { "max": 0.85, "points": 12 },
+      { "max": 1.10, "points": 8 },
+      { "max": 1.50, "points": 4 }
+    ],
+    "range_12w_thresholds": [
+      { "max": 25.0, "points": 8 },
+      { "max": 50.0, "points": 4 }
+    ],
+    "dashboard_max_bytes": 51200
+  },
+  "sectors": [
+    {
+      "id": "semi_elec",
+      "name": "半導体・電子部品",
+      "ref_etf": "2644.T",
+      "proxies": ["80350", "68570", "69810"],
+      "proxy_names": ["東京エレクトロン", "アドバンテスト", "村田製作所"],
+      "triggers": [
+        { "key": "sox", "direction": "up", "weight": 0.5 },
+        { "key": "taiwan", "direction": "up", "weight": 0.5 }
+      ],
+      "trigger_label": "SOX指数・台湾加権(TSMC)"
+    },
+    {
+      "id": "auto",
+      "name": "自動車・輸送機",
+      "ref_etf": "1622.T",
+      "proxies": ["72030", "72670", "69020"],
+      "proxy_names": ["トヨタ自動車", "本田技研工業", "デンソー"],
+      "triggers": [
+        { "key": "usdjpy", "direction": "up", "weight": 0.7 },
+        { "key": "copper", "direction": "up", "weight": 0.3 }
+      ],
+      "trigger_label": "ドル円(円安)・銅先物"
+    },
+    {
+      "id": "machinery",
+      "name": "機械・FA・設備投資",
+      "ref_etf": "1624.T",
+      "proxies": ["63010", "69540", "62730"],
+      "proxy_names": ["小松製作所", "ファナック", "SMC"],
+      "triggers": [
+        { "key": "hangseng", "direction": "up", "weight": 0.5 },
+        { "key": "copper", "direction": "up", "weight": 0.5 }
+      ],
+      "trigger_label": "中国景気(香港)・銅先物"
+    },
+    {
+      "id": "steel_nonferrous",
+      "name": "鉄鋼・非鉄・素材",
+      "ref_etf": "1623.T",
+      "proxies": ["54010", "57130", "40630"],
+      "proxy_names": ["日本製鉄", "住友金属鉱山", "信越化学工業"],
+      "triggers": [
+        { "key": "copper", "direction": "up", "weight": 0.6 },
+        { "key": "hangseng", "direction": "up", "weight": 0.4 }
+      ],
+      "trigger_label": "LME銅先物・中国需要"
+    },
+    {
+      "id": "trading_shipping",
+      "name": "商社・海運",
+      "ref_etf": "1629.T",
+      "proxies": ["80580", "80010", "91010"],
+      "proxy_names": ["三菱商事", "伊藤忠商事", "日本郵船"],
+      "triggers": [
+        { "key": "bdry", "direction": "up", "weight": 0.5 },
+        { "key": "oil", "direction": "up", "weight": 0.5 }
+      ],
+      "trigger_label": "バルチック海運・原油"
+    },
+    {
+      "id": "banks",
+      "name": "銀行・金融",
+      "ref_etf": "1615.T",
+      "proxies": ["83060", "83160", "84110"],
+      "proxy_names": ["三菱UFJ", "三井住友FG", "みずほFG"],
+      "triggers": [
+        { "key": "jgb_10y", "direction": "up", "weight": 1.0 }
+      ],
+      "trigger_label": "日本10年国債利回り(財務省)"
+    },
+    {
+      "id": "domestic_defensive",
+      "name": "内需・食品(円高比較)",
+      "ref_etf": "1617.T",
+      "proxies": ["29140", "28020", "90200"],
+      "proxy_names": ["JT", "味の素", "JR東日本"],
+      "triggers": [
+        { "key": "usdjpy", "direction": "down", "weight": 1.0 }
+      ],
+      "trigger_label": "ドル円(円高シフト)"
+    }
+  ]
+}
 
