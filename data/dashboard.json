@@ -2,12 +2,12 @@
   "meta": {
     "system": "cyclical-jp",
     "as_of_date": "2026-12-30",
-    "updated_at": "2027-01-02 01:23:50 JST",
+    "updated_at": "2027-01-02 01:32:30 JST",
     "lookback_short_years": 5,
     "lookback_long_years": 15,
     "data_status": {
       "jquants_ok": true,
-      "mof_stale_days": 9999,
+      "mof_stale_days": 8,
       "fred_stale_days": 93,
       "yfinance_missing": [],
       "fallback_used": true
@@ -20,7 +20,7 @@
       "above_ma20": true
     },
     "jgb_10y": {
-      "val": 0.0,
+      "val": 2.765,
       "chg_20d_bp": 0.0,
       "above_ma20": false
     },
