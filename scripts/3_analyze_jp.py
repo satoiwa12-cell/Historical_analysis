@@ -1,4 +1,4 @@
-"""Analyze J-Quants and macro snapshots into intermediate sector metrics."""
+"""Analyze yfinance primary equities + J-Quants 12w supplement into sector metrics."""
 
 from __future__ import annotations
 
@@ -72,8 +72,27 @@ def _calc_trigger_stats(series: pd.Series, direction: str) -> dict[str, Any]:
     }
 
 
+def _merge_jq_tail_turnover(
+    yf_rows: list[dict[str, Any]],
+    jq_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not jq_rows:
+        return yf_rows
+    merged = {str(r["date"])[:10]: dict(r) for r in yf_rows if r.get("date")}
+    for r in jq_rows[-5:]:
+        d = str(r.get("date", ""))[:10]
+        if d in merged and float(r.get("turnover", 0.0) or 0.0) > 0:
+            merged[d]["turnover"] = float(r["turnover"])
+            if float(r.get("high", 0.0) or 0.0) > 0:
+                merged[d]["high"] = float(r["high"])
+            if float(r.get("low", 0.0) or 0.0) > 0:
+                merged[d]["low"] = float(r["low"])
+            if float(r.get("open", 0.0) or 0.0) > 0:
+                merged[d]["open"] = float(r["open"])
+    return [merged[k] for k in sorted(merged.keys())]
+
+
 def _detect_sell_climax(proxy_rows_list: list[list[dict[str, Any]]]) -> tuple[bool, int]:
-    """Check >=2 of last 3 days where >=2 of 3 proxies show RVOL>=1.8 & (bullish or lower_wick>0.5)."""
     day_hits = [0, 0, 0]
     for rows in proxy_rows_list:
         if len(rows) < 23:
@@ -106,11 +125,16 @@ def _detect_sell_climax(proxy_rows_list: list[list[dict[str, Any]]]) -> tuple[bo
 
 
 def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[str, Any]) -> dict[str, Any]:
-    bench_series = _series_from_rows(jq_snap.get("benchmark", []), "close")
+    eq_yf = macro_snap.get("equities_yf", {})
+    yf_bench = eq_yf.get("benchmark", [])
+    jq_ok = bool(jq_snap.get("ok"))
+    jq_bench = jq_snap.get("benchmark", []) if jq_ok else []
+
+    bench_series = _series_from_rows(yf_bench or jq_bench, "close")
     if bench_series.empty:
         raise ContractError("benchmark series is empty")
 
-    as_of_date = str(jq_snap.get("as_of_date") or bench_series.index[-1].strftime("%Y-%m-%d"))
+    as_of_date = str(bench_series.index[-1].strftime("%Y-%m-%d"))
     sources = macro_snap.get("sources", {})
     mof_src = sources.get("mof_jgb", {})
     fred_src = sources.get("fred", {})
@@ -129,25 +153,35 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
                 macro_series_map[k] = s
 
     fred_series_raw = fred_src.get("series", {})
-    ratio_s = _series_from_rows(fred_series_raw.get("order_inv_ratio", []), "value") if isinstance(fred_series_raw, dict) else pd.Series(dtype=float)
+    ratio_s = (
+        _series_from_rows(fred_series_raw.get("order_inv_ratio", []), "value")
+        if isinstance(fred_series_raw, dict)
+        else pd.Series(dtype=float)
+    )
 
-    prices_map = jq_snap.get("prices", {})
-    fund_map = jq_snap.get("fundamentals", {})
+    yf_prices_map = eq_yf.get("prices", {})
+    jq_prices_map = jq_snap.get("prices", {}) if jq_ok else {}
+    fund_map = jq_snap.get("fundamentals", {}) if jq_ok else {}
 
     sectors_out: list[dict[str, Any]] = []
     for sec in config["sectors"]:
-        proxies = sec["proxies"]
+        yf_proxies = sec.get("yf_proxies", [])
+        jq_proxies = sec.get("proxies", [])
         aligned_closes: list[pd.Series] = []
         proxy_rows_list: list[list[dict[str, Any]]] = []
         pbr_vals: list[float] = []
 
-        for code in proxies:
-            rows = prices_map.get(code, [])
-            proxy_rows_list.append(rows)
-            s = _series_from_rows(rows, "close")
+        for idx_p, tk in enumerate(yf_proxies):
+            jq_code = jq_proxies[idx_p] if idx_p < len(jq_proxies) else ""
+            yf_rows = yf_prices_map.get(tk, [])
+            jq_rows = jq_prices_map.get(jq_code, [])
+            merged_rows = _merge_jq_tail_turnover(yf_rows, jq_rows) if yf_rows else jq_rows
+            proxy_rows_list.append(merged_rows)
+
+            s = _series_from_rows(merged_rows, "close")
             if not s.empty:
                 aligned_closes.append(s)
-                bps = float(fund_map.get(code, {}).get("bps", 0.0) or 0.0)
+                bps = float(fund_map.get(jq_code, {}).get("bps", 0.0) or 0.0)
                 latest_px = float(s.iloc[-1])
                 if bps > 0 and latest_px > 0:
                     pbr = latest_px / bps
@@ -170,6 +204,7 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
 
         tail_60 = synth_index.tail(60)
         range_12w_pct = calc_percentile_rank(tail_60, len(tail_60)) if len(tail_60) >= 2 else 50.0
+        pbr_estimated = len(pbr_vals) == 0
         avg_pbr = float(np.median(pbr_vals)) if pbr_vals else 1.25
 
         trigger_results: list[dict[str, Any]] = []
@@ -192,11 +227,14 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
                 "name": sec["name"],
                 "proxy_names": sec["proxy_names"],
                 "trigger_label": sec["trigger_label"],
-                "synth_ret_20d_pct": round(float((synth_index.iloc[-1] / synth_index.iloc[-21] - 1.0) * 100.0), 2) if len(synth_index) >= 21 else 0.0,
+                "synth_ret_20d_pct": round(float((synth_index.iloc[-1] / synth_index.iloc[-21] - 1.0) * 100.0), 2)
+                if len(synth_index) >= 21
+                else 0.0,
                 "rrg": rrg,
                 "pbr_metrics": {
                     "avg_pbr": round(avg_pbr, 2),
                     "range_12w_pct": round(float(range_12w_pct), 1),
+                    "pbr_estimated": pbr_estimated,
                 },
                 "trigger_metrics": trigger_results,
                 "sell_climax_detail": {
@@ -206,7 +244,6 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
             }
         )
 
-    # Macro bar summary
     usdjpy_s = macro_series_map.get("usdjpy", pd.Series(dtype=float))
     jgb_s = macro_series_map.get("jgb_10y", pd.Series(dtype=float))
     tw_s = macro_series_map.get("taiwan", pd.Series(dtype=float))
@@ -215,12 +252,20 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         s = s.dropna()
         if len(s) < 21:
             val = float(s.iloc[-1]) if len(s) else 0.0
-            return {"val": round(val, 3), "chg_20d_bp" if is_bp else "chg_20d_pct": 0.0, "above_ma20": False}
+            return {
+                "val": round(val, 3),
+                "chg_20d_bp" if is_bp else "chg_20d_pct": 0.0,
+                "above_ma20": False,
+            }
         val = float(s.iloc[-1])
         ma20 = float(calc_ma(s, 20).iloc[-1])
         prev20 = float(s.iloc[-21])
         if is_bp:
-            return {"val": round(val, 3), "chg_20d_bp": round((val - prev20) * 100.0, 1), "above_ma20": bool(val >= ma20)}
+            return {
+                "val": round(val, 3),
+                "chg_20d_bp": round((val - prev20) * 100.0, 1),
+                "above_ma20": bool(val >= ma20),
+            }
         pct = ((val - prev20) / abs(prev20) * 100.0) if prev20 != 0 else 0.0
         return {"val": round(val, 2), "chg_20d_pct": round(pct, 2), "above_ma20": bool(val >= ma20)}
 
@@ -245,13 +290,17 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         },
     }
 
+    yf_missing_all = sorted(
+        set(yf_src.get("missing", [])) | set(eq_yf.get("missing", []))
+    )
     data_status = {
-        "jquants_ok": len(sectors_out) > 0,
+        "jquants_ok": bool(eq_yf.get("ok") or jq_ok),
         "mof_stale_days": int(mof_src.get("stale_days", 9999)),
         "fred_stale_days": fred_stale,
-        "yfinance_missing": list(yf_src.get("missing", [])),
+        "yfinance_missing": yf_missing_all,
         "fallback_used": bool(
-            bool(jq_snap.get("missing_codes"))
+            (not jq_ok)
+            or bool(jq_snap.get("missing_codes"))
             or mof_src.get("fallback_used", False)
             or fred_src.get("fallback_used", False)
             or yf_src.get("fallback_used", False)
@@ -298,4 +347,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
