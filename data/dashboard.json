@@ -1,0 +1,236 @@
+{
+  "meta": {
+    "system": "cyclical-jp",
+    "as_of_date": "2027-01-02",
+    "updated_at": "2027-01-02 01:04:41 JST",
+    "lookback_short_years": 5,
+    "lookback_long_years": 15,
+    "data_status": {
+      "jquants_ok": true,
+      "mof_stale_days": 0,
+      "fred_stale_days": 0,
+      "yfinance_missing": [],
+      "fallback_used": false
+    }
+  },
+  "macro_bar": {
+    "usdjpy": {
+      "val": 129.75,
+      "chg_20d_pct": 4.01,
+      "above_ma20": true
+    },
+    "jgb_10y": {
+      "val": 1.169,
+      "chg_20d_bp": 2.0,
+      "above_ma20": true
+    },
+    "taiwan_idx": {
+      "val": 139.75,
+      "chg_20d_pct": 3.71,
+      "above_ma20": true
+    },
+    "order_inv_ratio": {
+      "val": 1.089,
+      "phase": "在庫調整末期〜積み増し初期",
+      "stale": false
+    }
+  },
+  "sectors": [
+    {
+      "id": "semi_elec",
+      "name": "半導体・電子部品",
+      "proxy_names": [
+        "東京エレクトロン",
+        "アドバンテスト",
+        "村田製作所"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "SOX指数・台湾加権(TSMC)"
+      }
+    },
+    {
+      "id": "auto",
+      "name": "自動車・輸送機",
+      "proxy_names": [
+        "トヨタ自動車",
+        "本田技研工業",
+        "デンソー"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "ドル円(円安)・銅先物"
+      }
+    },
+    {
+      "id": "machinery",
+      "name": "機械・FA・設備投資",
+      "proxy_names": [
+        "小松製作所",
+        "ファナック",
+        "SMC"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "中国景気(香港)・銅先物"
+      }
+    },
+    {
+      "id": "steel_nonferrous",
+      "name": "鉄鋼・非鉄・素材",
+      "proxy_names": [
+        "日本製鉄",
+        "住友金属鉱山",
+        "信越化学工業"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "LME銅先物・中国需要"
+      }
+    },
+    {
+      "id": "trading_shipping",
+      "name": "商社・海運",
+      "proxy_names": [
+        "三菱商事",
+        "伊藤忠商事",
+        "日本郵船"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "バルチック海運・原油"
+      }
+    },
+    {
+      "id": "banks",
+      "name": "銀行・金融",
+      "proxy_names": [
+        "三菱UFJ",
+        "三井住友FG",
+        "みずほFG"
+      ],
+      "total_score": 74,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 30,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "日本10年国債利回り(財務省)"
+      }
+    },
+    {
+      "id": "domestic_defensive",
+      "name": "内需・食品(円高比較)",
+      "proxy_names": [
+        "JT",
+        "味の素",
+        "JR東日本"
+      ],
+      "total_score": 44,
+      "breakdown": {
+        "rrg_flow": 25,
+        "trigger_macro": 0,
+        "valuation_pbr": 4,
+        "external_cycle": 15
+      },
+      "flags": {
+        "sell_climax": false,
+        "regime_tag": "risk_on_rate_up"
+      },
+      "details": {
+        "avg_pbr": 1.45,
+        "range_12w_pct": 90.5,
+        "rrg_ratio": 107.62,
+        "rrg_momentum": 104.0,
+        "rrg_quadrant": "Leading",
+        "trigger_label": "ドル円(円高シフト)"
+      }
+    }
+  ]
+}
