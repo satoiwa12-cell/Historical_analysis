@@ -5,7 +5,7 @@
     "yf_proxy": "1306.T"
   },
   "external_sources": {
-    "mof_jgb_csv": "https://www.mof.go.jp/english/policy/jgbs/interest_rate/jgbcme.csv",
+    "mof_jgb_csv": "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv",
     "fred_series": {
       "new_orders": "AMTMNO",
       "inventories": "AMTMTI"
