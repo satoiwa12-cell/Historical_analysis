@@ -1,1 +1,114 @@
+name: daily_jp
 
+on:
+  schedule:
+    # 18:30 JST = 09:30 UTC (weekdays)
+    - cron: "30 9 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run with synthetic dry-run data"
+        type: boolean
+        default: false
+
+concurrency:
+  group: cyclical-jp-${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run-daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests numpy pandas yfinance
+
+      - name: Run data collection & analysis pipeline
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p data/raw data/calc
+
+          DRY_FLAG=""
+          if [ "${DRY_RUN}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+
+          set +e
+          python scripts/1_collect_jquants.py \
+            --config config/jp_sectors.json \
+            --out data/raw/jquants_snapshot.json \
+            --lookback-years 5 \
+            --sleep-sec 1.5 \
+            ${DRY_FLAG}
+          RC_JQ=$?
+
+          python scripts/2_collect_macro_ext.py \
+            --config config/jp_sectors.json \
+            --out data/raw/macro_snapshot.json \
+            --lookback-years 5 \
+            ${DRY_FLAG}
+          RC_MACRO=$?
+          set -e
+
+          for rc in "${RC_JQ}" "${RC_MACRO}"; do
+            if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 30 ]; then
+              echo "::error::Collection failed with exit code ${rc}"
+              exit "${rc}"
+            fi
+          done
+
+          python scripts/3_analyze_jp.py \
+            --config config/jp_sectors.json \
+            --jquants data/raw/jquants_snapshot.json \
+            --macro data/raw/macro_snapshot.json \
+            --out data/calc/analyzed_metrics.json
+
+          python scripts/4_score_export.py \
+            --config config/jp_sectors.json \
+            --calc data/calc/analyzed_metrics.json \
+            --out data/dashboard.json
+
+      - name: Upload raw and calc artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyclical-jp-daily-${{ github.run_id }}
+          path: |
+            data/raw/*.json
+            data/calc/*.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Commit and push dashboard.json if changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add data/dashboard.json
+          if git diff --cached --quiet; then
+            echo "No changes to data/dashboard.json"
+            exit 0
+          fi
+
+          git commit -m "chore(data): update dashboard.json [skip ci]"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push origin "${GITHUB_REF_NAME}"
