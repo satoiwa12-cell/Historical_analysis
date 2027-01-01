@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +30,10 @@ from scripts.utils.io_schema import (  # noqa: E402
 )
 
 JST = timezone(timedelta(hours=9))
+DEFAULT_MOF_URLS = (
+    "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv",
+    "https://www.mof.go.jp/jgbs/reference/interest_rate/jgbcm.csv",
+)
 
 
 def _now_jst_str() -> str:
@@ -56,65 +61,120 @@ def _load_previous_sources(out_path: Path) -> dict[str, Any]:
         return {}
 
 
-def _fetch_mof_jgb(url: str, as_of_date: str, prev: dict[str, Any] | None) -> dict[str, Any]:
-    try:
-        resp = requests.get(url, timeout=30)
-        resp.raise_for_status()
-        raw_bytes = resp.content
-        text = None
-        for enc in ("utf-8-sig", "cp932", "shift_jis", "latin-1"):
-            try:
-                text = raw_bytes.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        if text is None:
-            raise ValueError("unable to decode MOF CSV")
-
-        reader = csv.reader(io.StringIO(text))
-        series: list[dict[str, Any]] = []
-        for row in reader:
-            if not row or len(row) < 11:
-                continue
-            date_str = row[0].strip().replace("/", "-")
-            if len(date_str) < 8 or not date_str[0].isdigit():
-                continue
-            try:
-                y10 = float(row[10].strip())
-            except ValueError:
-                continue
-            series.append({"date": date_str[:10], "value": y10})
-
-        if not series:
-            raise ValueError("MOF CSV parsed zero rows")
-        series.sort(key=lambda x: x["date"])
-        last_obs = series[-1]["date"]
-        return {
-            "ok": True,
-            "last_obs_date": last_obs,
-            "stale_days": _calc_stale_days(as_of_date, last_obs),
-            "fallback_used": False,
-            "series": series[-4500:],
+def _parse_mof_date(raw: str) -> str | None:
+    s = raw.strip().strip('"')
+    if not s:
+        return None
+    m = re.match(r"^([MTSHR令和平成昭和大正明治])(\d{1,2})\.(\d{1,2})\.(\d{1,2})$", s)
+    if m:
+        era, yr, mo, dy = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        base_map = {
+            "M": 1867, "明治": 1867,
+            "T": 1911, "大正": 1911,
+            "S": 1925, "昭和": 1925,
+            "H": 1988, "平成": 1988,
+            "R": 2018, "令和": 2018,
         }
-    except Exception as exc:
-        if prev and prev.get("series"):
-            last_obs = prev.get("last_obs_date")
+        base = base_map.get(era)
+        if base is None:
+            return None
+        return f"{base + yr:04d}-{mo:02d}-{dy:02d}"
+
+    norm = s.replace("/", "-")
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(norm[:19], fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def _find_10y_col_index(rows: list[list[str]]) -> int:
+    for row in rows[:10]:
+        cells = [c.strip().replace(" ", "") for c in row]
+        for idx, cell in enumerate(cells):
+            if cell in ("10Y", "10年", "10yr", "10-year"):
+                return idx
+    return 10
+
+
+def _fetch_mof_jgb(url: str, as_of_date: str, prev: dict[str, Any] | None) -> dict[str, Any]:
+    candidates = [url] + [u for u in DEFAULT_MOF_URLS if u != url]
+    last_err: Exception | None = None
+
+    for target_url in candidates:
+        try:
+            resp = requests.get(target_url, timeout=30)
+            resp.raise_for_status()
+            raw_bytes = resp.content
+            text = None
+            for enc in ("utf-8-sig", "cp932", "shift_jis", "latin-1"):
+                try:
+                    text = raw_bytes.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if text is None:
+                raise ValueError("unable to decode MOF CSV")
+
+            rows = list(csv.reader(io.StringIO(text)))
+            y10_idx = _find_10y_col_index(rows)
+
+            series: list[dict[str, Any]] = []
+            for row in rows:
+                if not row or len(row) <= y10_idx:
+                    continue
+                iso_date = _parse_mof_date(row[0])
+                if not iso_date:
+                    continue
+                val_str = row[y10_idx].strip()
+                if val_str in ("", "-", "—", "N/A", "NA", "nan", "NaN"):
+                    continue
+                try:
+                    y10 = float(val_str)
+                except ValueError:
+                    continue
+                series.append({"date": iso_date, "value": y10})
+
+            if not series:
+                raise ValueError(f"MOF CSV parsed zero rows (url={target_url}, y10_idx={y10_idx})")
+
+            dedup: dict[str, float] = {}
+            for item in series:
+                dedup[item["date"]] = item["value"]
+            merged = [{"date": d, "value": dedup[d]} for d in sorted(dedup.keys())]
+
+            last_obs = merged[-1]["date"]
             return {
-                "ok": False,
-                "error": str(exc),
+                "ok": True,
+                "source_url": target_url,
                 "last_obs_date": last_obs,
                 "stale_days": _calc_stale_days(as_of_date, last_obs),
-                "fallback_used": True,
-                "series": prev["series"],
+                "fallback_used": target_url != url,
+                "series": merged[-4500:],
             }
+        except Exception as exc:
+            last_err = exc
+            continue
+
+    if prev and prev.get("series"):
+        last_obs = prev.get("last_obs_date")
         return {
             "ok": False,
-            "error": str(exc),
-            "last_obs_date": None,
-            "stale_days": 9999,
-            "fallback_used": False,
-            "series": [],
+            "error": str(last_err),
+            "last_obs_date": last_obs,
+            "stale_days": _calc_stale_days(as_of_date, last_obs),
+            "fallback_used": True,
+            "series": prev["series"],
         }
+    return {
+        "ok": False,
+        "error": str(last_err),
+        "last_obs_date": None,
+        "stale_days": 9999,
+        "fallback_used": False,
+        "series": [],
+    }
 
 
 def _fetch_fred_series(series_id: str, api_key: str, start_date: str) -> list[dict[str, Any]]:
