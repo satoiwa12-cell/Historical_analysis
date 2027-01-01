@@ -44,6 +44,7 @@
       "name": "半導体・電子部品",
       "ref_etf": "2644.T",
       "proxies": ["80350", "68570", "69810"],
+      "yf_proxies": ["8035.T", "6857.T", "6981.T"],
       "proxy_names": ["東京エレクトロン", "アドバンテスト", "村田製作所"],
       "triggers": [
         { "key": "sox", "direction": "up", "weight": 0.5 },
@@ -56,6 +57,7 @@
       "name": "自動車・輸送機",
       "ref_etf": "1622.T",
       "proxies": ["72030", "72670", "69020"],
+      "yf_proxies": ["7203.T", "7267.T", "6902.T"],
       "proxy_names": ["トヨタ自動車", "本田技研工業", "デンソー"],
       "triggers": [
         { "key": "usdjpy", "direction": "up", "weight": 0.7 },
@@ -68,6 +70,7 @@
       "name": "機械・FA・設備投資",
       "ref_etf": "1624.T",
       "proxies": ["63010", "69540", "62730"],
+      "yf_proxies": ["6301.T", "6954.T", "6273.T"],
       "proxy_names": ["小松製作所", "ファナック", "SMC"],
       "triggers": [
         { "key": "hangseng", "direction": "up", "weight": 0.5 },
@@ -80,6 +83,7 @@
       "name": "鉄鋼・非鉄・素材",
       "ref_etf": "1623.T",
       "proxies": ["54010", "57130", "40630"],
+      "yf_proxies": ["5401.T", "5713.T", "4063.T"],
       "proxy_names": ["日本製鉄", "住友金属鉱山", "信越化学工業"],
       "triggers": [
         { "key": "copper", "direction": "up", "weight": 0.6 },
@@ -92,6 +96,7 @@
       "name": "商社・海運",
       "ref_etf": "1629.T",
       "proxies": ["80580", "80010", "91010"],
+      "yf_proxies": ["8058.T", "8001.T", "9101.T"],
       "proxy_names": ["三菱商事", "伊藤忠商事", "日本郵船"],
       "triggers": [
         { "key": "bdry", "direction": "up", "weight": 0.5 },
@@ -104,6 +109,7 @@
       "name": "銀行・金融",
       "ref_etf": "1615.T",
       "proxies": ["83060", "83160", "84110"],
+      "yf_proxies": ["8306.T", "8316.T", "8411.T"],
       "proxy_names": ["三菱UFJ", "三井住友FG", "みずほFG"],
       "triggers": [
         { "key": "jgb_10y", "direction": "up", "weight": 1.0 }
@@ -115,6 +121,7 @@
       "name": "内需・食品(円高比較)",
       "ref_etf": "1617.T",
       "proxies": ["29140", "28020", "90200"],
+      "yf_proxies": ["2914.T", "2802.T", "9020.T"],
       "proxy_names": ["JT", "味の素", "JR東日本"],
       "triggers": [
         { "key": "usdjpy", "direction": "down", "weight": 1.0 }
@@ -123,4 +130,3 @@
     }
   ]
 }
-
