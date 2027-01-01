@@ -1,0 +1,124 @@
+{
+  "meta": {
+    "system": "cyclical-jp",
+    "generated_at": "2027-01-02 01:04:34 JST",
+    "lookback_long_years": 15,
+    "sample_counts": {
+      "monthly_macro_obs": 24,
+      "weekly_sector_obs": 751
+    }
+  },
+  "macro_regimes": {
+    "order_inv_ratio_series_meta": {
+      "series_id": "AMTMNO/AMTMTI",
+      "last_obs_date": "2027-01-02",
+      "percentile_15y": 100.0,
+      "regime_label": "expansion_late"
+    },
+    "jgb_10y_regime": {
+      "last_obs_date": "2027-01-02",
+      "percentile_15y": 100.0,
+      "regime_shift_flag": true
+    }
+  },
+  "sector_backtest": {
+    "semi_elec": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "auto": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "machinery": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "steel_nonferrous": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "trading_shipping": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "banks": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    },
+    "domestic_defensive": {
+      "horizon_20d": {
+        "n": 3730,
+        "median_ret_pct": 2.19,
+        "win_rate": 0.93,
+        "max_dd_pct": -0.05
+      },
+      "horizon_60d": {
+        "n": 3690,
+        "median_ret_pct": 6.2,
+        "win_rate": 0.97,
+        "max_dd_pct": -0.12
+      }
+    }
+  }
+}
