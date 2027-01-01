@@ -190,14 +190,28 @@ def _fetch_fred_series(series_id: str, api_key: str, start_date: str) -> list[di
     )
     resp.raise_for_status()
     obs = resp.json().get("observations", [])
-    out = []
+    by_date: dict[str, float] = {}
     for row in obs:
         val_str = row.get("value", ".")
         if val_str in (".", "", None):
             continue
-        out.append({"date": str(row["date"])[:10], "value": float(val_str)})
-    out.sort(key=lambda x: x["date"])
-    return out
+        try:
+            val = float(val_str)
+        except (TypeError, ValueError):
+            continue
+        if val <= 0.0:
+            continue
+        d_str = str(row.get("date", ""))[:10]
+        if len(d_str) == 10:
+            by_date[d_str] = val
+    return [{"date": d, "value": by_date[d]} for d in sorted(by_date.keys())]
+
+
+def _is_ratio_anomalous(ratio_series: list[dict[str, Any]]) -> bool:
+    if not ratio_series:
+        return True
+    latest = float(ratio_series[-1]["value"])
+    return latest < 0.75 or latest > 1.35
 
 
 def _fetch_fred(
@@ -207,16 +221,19 @@ def _fetch_fred(
     prev: dict[str, Any] | None,
 ) -> dict[str, Any]:
     api_key = os.environ.get("FRED_API_KEY", "").strip()
-    start_date = (datetime.now(JST) - timedelta(days=lookback_years * 366)).strftime("%Y-%m-%d")
+    start_date = (datetime.now(JST) - timedelta(days=max(lookback_years, 5) * 366)).strftime("%Y-%m-%d")
     if not api_key:
+        print("[FRED WARN] FRED_API_KEY missing", file=sys.stderr)
         if prev and prev.get("series"):
             last_obs = prev.get("last_obs_date")
+            prev_ratio = prev["series"].get("order_inv_ratio", []) if isinstance(prev["series"], dict) else []
             return {
                 "ok": False,
                 "error": "FRED_API_KEY missing",
                 "last_obs_date": last_obs,
                 "stale_days": _calc_stale_days(as_of_date, last_obs),
                 "fallback_used": True,
+                "ratio_anomaly": _is_ratio_anomalous(prev_ratio),
                 "series": prev["series"],
             }
         return {
@@ -225,21 +242,42 @@ def _fetch_fred(
             "last_obs_date": None,
             "stale_days": 9999,
             "fallback_used": False,
+            "ratio_anomaly": True,
             "series": {},
         }
 
+    orders_id = fred_cfg["new_orders"]
+    inv_id = fred_cfg["inventories"]
     try:
-        orders = _fetch_fred_series(fred_cfg["new_orders"], api_key, start_date)
-        inv = _fetch_fred_series(fred_cfg["inventories"], api_key, start_date)
-        inv_map = {r["date"]: r["value"] for r in inv if r["value"] != 0}
+        orders = _fetch_fred_series(orders_id, api_key, start_date)
+        inv = _fetch_fred_series(inv_id, api_key, start_date)
+        orders_map = {r["date"]: r["value"] for r in orders}
+        inv_map = {r["date"]: r["value"] for r in inv}
+        common_dates = sorted(set(orders_map.keys()) & set(inv_map.keys()))
         ratio_series = [
-            {"date": r["date"], "value": round(r["value"] / inv_map[r["date"]], 6)}
-            for r in orders
-            if r["date"] in inv_map
+            {"date": d, "value": round(orders_map[d] / inv_map[d], 6)}
+            for d in common_dates
+            if inv_map[d] > 0.0
         ]
-        last_obs = ratio_series[-1]["date"] if ratio_series else None
+
+        last_orders = f"{orders[-1]['date']}:{orders[-1]['value']}" if orders else "none"
+        last_inv = f"{inv[-1]['date']}:{inv[-1]['value']}" if inv else "none"
+        last_ratio = f"{ratio_series[-1]['date']}:{ratio_series[-1]['value']}" if ratio_series else "none"
+        print(
+            f"[FRED INFO] {orders_id} n={len(orders)} last={last_orders} | "
+            f"{inv_id} n={len(inv)} last={last_inv} | ratio n={len(ratio_series)} last={last_ratio}",
+            file=sys.stderr,
+        )
+
+        if len(ratio_series) < 3:
+            raise ValueError(f"FRED aligned ratio observations too short ({len(ratio_series)})")
+
+        anomaly = _is_ratio_anomalous(ratio_series)
+        last_obs = ratio_series[-1]["date"]
         return {
-            "ok": bool(ratio_series),
+            "ok": not anomaly,
+            "ratio_anomaly": anomaly,
+            "observations_count": len(ratio_series),
             "last_obs_date": last_obs,
             "stale_days": _calc_stale_days(as_of_date, last_obs),
             "fallback_used": False,
@@ -250,11 +288,14 @@ def _fetch_fred(
             },
         }
     except Exception as exc:
+        print(f"[FRED WARN] fetch/align failed: {exc}", file=sys.stderr)
         if prev and prev.get("series"):
             last_obs = prev.get("last_obs_date")
+            prev_ratio = prev["series"].get("order_inv_ratio", []) if isinstance(prev["series"], dict) else []
             return {
                 "ok": False,
                 "error": str(exc),
+                "ratio_anomaly": _is_ratio_anomalous(prev_ratio),
                 "last_obs_date": last_obs,
                 "stale_days": _calc_stale_days(as_of_date, last_obs),
                 "fallback_used": True,
@@ -263,6 +304,7 @@ def _fetch_fred(
         return {
             "ok": False,
             "error": str(exc),
+            "ratio_anomaly": True,
             "last_obs_date": None,
             "stale_days": 9999,
             "fallback_used": False,
@@ -457,6 +499,7 @@ def _build_dry_run_macro(config: dict[str, Any], as_of_date: str) -> dict[str, A
             },
             "fred": {
                 "ok": True,
+                "ratio_anomaly": False,
                 "last_obs_date": m_dates[-1],
                 "stale_days": _calc_stale_days(as_of_date, m_dates[-1]),
                 "fallback_used": False,
@@ -524,6 +567,7 @@ def main() -> int:
         (not mof_src["ok"])
         or (not fred_src["ok"])
         or (not eq_yf["ok"])
+        or bool(fred_src.get("ratio_anomaly"))
         or bool(yf_src.get("missing"))
         or bool(eq_yf.get("missing"))
         or bool(mof_src.get("fallback_used") or fred_src.get("fallback_used") or yf_src.get("fallback_used"))
