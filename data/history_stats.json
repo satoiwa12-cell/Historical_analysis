@@ -1,7 +1,7 @@
 {
   "meta": {
     "system": "cyclical-jp",
-    "generated_at": "2027-01-02 01:23:59 JST",
+    "generated_at": "2027-01-02 01:32:31 JST",
     "lookback_long_years": 15,
     "sample_counts": {
       "monthly_macro_obs": 179,
@@ -16,8 +16,8 @@
       "regime_label": "mid_cycle"
     },
     "jgb_10y_regime": {
-      "last_obs_date": "unknown",
-      "percentile_15y": 50.0,
+      "last_obs_date": "2026-12-25",
+      "percentile_15y": 68.4,
       "regime_shift_flag": false
     }
   },
