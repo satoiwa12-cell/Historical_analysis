@@ -42,6 +42,8 @@ jobs:
         env:
           JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          ESTAT_APP_ID: ${{ secrets.ESTAT_APP_ID }}
+          ESTAT_IIP_STATS_DATA_ID: ${{ secrets.ESTAT_IIP_STATS_DATA_ID }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
