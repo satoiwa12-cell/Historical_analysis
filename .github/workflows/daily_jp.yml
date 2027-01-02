@@ -44,6 +44,8 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           ESTAT_APP_ID: ${{ secrets.ESTAT_APP_ID }}
           ESTAT_IIP_STATS_DATA_ID: ${{ secrets.ESTAT_IIP_STATS_DATA_ID }}
+          ESTAT_IIP_CD_CAT01: ${{ vars.ESTAT_IIP_CD_CAT01 }}
+          ESTAT_IIP_CD_TAB: ${{ vars.ESTAT_IIP_CD_TAB }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -58,7 +60,7 @@ jobs:
           python scripts/1_collect_jquants.py \
             --config config/jp_sectors.json \
             --out data/raw/jquants_snapshot.json \
-            --lookback-years 1 \
+            --lookback-days 90 \
             --sleep-sec 1.5 \
             ${DRY_FLAG}
           RC_JQ=$?
