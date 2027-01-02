@@ -69,6 +69,32 @@
     return `${sign}${val}${suffix}`;
   }
 
+  function quadrantFromCoords(ratio, mom) {
+    const r = Number(ratio);
+    const m = Number(mom);
+    if (!Number.isFinite(r) || !Number.isFinite(m)) return "Lagging";
+    if (r >= 100 && m >= 100) return "Leading";
+    if (r < 100 && m >= 100) return "Improving";
+    if (r >= 100 && m < 100) return "Weakening";
+    return "Lagging";
+  }
+
+  function computeSymmetricRrgBounds(values, baseRadius = 20, margin = 5, center = 100) {
+    const finite = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+    let maxDev = baseRadius;
+    for (const v of finite) {
+      const dev = Math.abs(v - center);
+      if (dev + margin > maxDev) {
+        maxDev = Math.ceil((dev + margin) / 5) * 5;
+      }
+    }
+    return {
+      min: center - maxDev,
+      max: center + maxDev,
+      radius: maxDev,
+    };
+  }
+
   function getSectorEntries() {
     const sectorsObj = state.trends?.sectors;
     if (!sectorsObj || typeof sectorsObj !== "object") return [];
@@ -315,7 +341,7 @@
       el(
         "span",
         "panel-note",
-        `${active.quadrant || "-"} / Ratio ${active.ratio.toFixed(2)} / Mom ${active.mom.toFixed(2)}`
+        `${active.quadrant} / Ratio ${active.ratio.toFixed(2)} / Mom ${active.mom.toFixed(2)}`
       )
     );
   }
@@ -330,18 +356,31 @@
     const W = 360;
     const H = 360;
     const pad = 18;
-    const minRatio = 80;
-    const maxRatio = 120;
-    const minMom = 80;
-    const maxMom = 120;
+
+    const rawPoints = sectors.map((sec, i) => {
+      const ratio = Number(sec.details?.rrg_ratio ?? 100);
+      const mom = Number(sec.details?.rrg_momentum ?? 100);
+      return {
+        id: sec.id,
+        num: i + 1,
+        name: sec.name,
+        ratio,
+        mom,
+        quadrant: quadrantFromCoords(ratio, mom),
+        color: RRG_COLORS[i % RRG_COLORS.length],
+      };
+    });
+
+    const ratioBounds = computeSymmetricRrgBounds(rawPoints.map((p) => p.ratio));
+    const momBounds = computeSymmetricRrgBounds(rawPoints.map((p) => p.mom));
 
     function mapCoord(val, minV, maxV, outMin, outMax) {
       const clamped = Math.max(minV, Math.min(maxV, val));
       return outMin + ((clamped - minV) / (maxV - minV)) * (outMax - outMin);
     }
 
-    const midX = mapCoord(100, minRatio, maxRatio, pad, W - pad);
-    const midY = mapCoord(100, minMom, maxMom, H - pad, pad);
+    const midX = mapCoord(100, ratioBounds.min, ratioBounds.max, pad, W - pad);
+    const midY = mapCoord(100, momBounds.min, momBounds.max, H - pad, pad);
 
     svg.appendChild(addSvg("rect", { x: pad, y: pad, width: midX - pad, height: midY - pad, fill: "rgba(56,189,248,0.07)" }));
     svg.appendChild(addSvg("rect", { x: midX, y: pad, width: W - pad - midX, height: midY - pad, fill: "rgba(34,197,94,0.07)" }));
@@ -352,31 +391,17 @@
     svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "4,4" }));
 
     const axis100X = addSvg("text", { x: midX + 5, y: pad + 12, fill: "#64748b", "font-size": "10" });
-    axis100X.textContent = "Ratio 100";
+    axis100X.textContent = `Ratio 100 (${ratioBounds.min}〜${ratioBounds.max})`;
     svg.appendChild(axis100X);
 
     const axis100Y = addSvg("text", { x: pad + 4, y: midY - 14, fill: "#64748b", "font-size": "10" });
-    axis100Y.textContent = "Mom 100";
+    axis100Y.textContent = `Mom 100 (${momBounds.min}〜${momBounds.max})`;
     svg.appendChild(axis100Y);
 
-    const points = sectors.map((sec, i) => {
-      const ratio = Number(sec.details?.rrg_ratio ?? 100);
-      const mom = Number(sec.details?.rrg_momentum ?? 100);
-      const baseX = mapCoord(ratio, minRatio, maxRatio, pad + 12, W - pad - 12);
-      const baseY = mapCoord(mom, minMom, maxMom, H - pad - 12, pad + 12);
-      return {
-        id: sec.id,
-        num: i + 1,
-        name: sec.name,
-        quadrant: sec.details?.rrg_quadrant || "",
-        ratio,
-        mom,
-        color: RRG_COLORS[i % RRG_COLORS.length],
-        baseX,
-        baseY,
-        x: baseX,
-        y: baseY,
-      };
+    const points = rawPoints.map((p) => {
+      const baseX = mapCoord(p.ratio, ratioBounds.min, ratioBounds.max, pad + 12, W - pad - 12);
+      const baseY = mapCoord(p.mom, momBounds.min, momBounds.max, H - pad - 12, pad + 12);
+      return { ...p, baseX, baseY, x: baseX, y: baseY };
     });
 
     const minDist = 26;
@@ -686,11 +711,15 @@
     const first = points[0];
     const ret20 = sec.latest?.ret_20d_pct;
     const status = state.trends?.sectors_meta?.status || "ok";
+    const latestQuad =
+      typeof sec.latest?.rs_ratio === "number" && typeof sec.latest?.rs_momentum === "number"
+        ? quadrantFromCoords(sec.latest.rs_ratio, sec.latest.rs_momentum)
+        : (sec.latest?.quadrant || "-");
     metaEl.textContent = `日次 / ${points.length}点（status: ${status}）`;
 
     sumEl.appendChild(el("strong", "", `${active.name} 合成指数`));
     sumEl.appendChild(el("span", "", `最新: ${latest.value.toFixed(2)} (${latest.date})`));
-    sumEl.appendChild(el("span", "panel-note", `20d: ${formatSigned(ret20, "%")} / ${sec.latest?.quadrant || "-"}`));
+    sumEl.appendChild(el("span", "panel-note", `20d: ${formatSigned(ret20, "%")} / ${latestQuad}`));
 
     const colorIdx = entries.findIndex((e) => e.id === active.id);
     const color = RRG_COLORS[Math.max(0, colorIdx) % RRG_COLORS.length];
@@ -733,18 +762,34 @@
     const W = 360;
     const H = 360;
     const pad = 18;
-    const minRatio = 80;
-    const maxRatio = 120;
-    const minMom = 80;
-    const maxMom = 120;
+
+    const colorIdx = entries.findIndex((e) => e.id === active.id);
+    const color = RRG_COLORS[Math.max(0, colorIdx) % RRG_COLORS.length];
+
+    if (trail.length === 0) {
+      const ratioBounds = computeSymmetricRrgBounds([]);
+      const momBounds = computeSymmetricRrgBounds([]);
+      const midX = pad + (W - pad * 2) / 2;
+      const midY = pad + (H - pad * 2) / 2;
+      svg.appendChild(addSvg("line", { x1: midX, y1: pad, x2: midX, y2: H - pad, stroke: "#475569", "stroke-dasharray": "4,4" }));
+      svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "4,4" }));
+      sumEl.appendChild(el("strong", "", active.name));
+      sumEl.appendChild(el("span", "panel-note", `軌跡データなし（窓不足 / ${ratioBounds.min}〜${ratioBounds.max}, ${momBounds.min}〜${momBounds.max}）`));
+      return;
+    }
+
+    const ratios = trail.map((pt) => Number(pt.rs_ratio ?? 100));
+    const moms = trail.map((pt) => Number(pt.rs_momentum ?? 100));
+    const ratioBounds = computeSymmetricRrgBounds(ratios);
+    const momBounds = computeSymmetricRrgBounds(moms);
 
     function mapCoord(val, minV, maxV, outMin, outMax) {
       const clamped = Math.max(minV, Math.min(maxV, val));
       return outMin + ((clamped - minV) / (maxV - minV)) * (outMax - outMin);
     }
 
-    const midX = mapCoord(100, minRatio, maxRatio, pad, W - pad);
-    const midY = mapCoord(100, minMom, maxMom, H - pad, pad);
+    const midX = mapCoord(100, ratioBounds.min, ratioBounds.max, pad, W - pad);
+    const midY = mapCoord(100, momBounds.min, momBounds.max, H - pad, pad);
 
     svg.appendChild(addSvg("rect", { x: pad, y: pad, width: midX - pad, height: midY - pad, fill: "rgba(56,189,248,0.07)" }));
     svg.appendChild(addSvg("rect", { x: midX, y: pad, width: W - pad - midX, height: midY - pad, fill: "rgba(34,197,94,0.07)" }));
@@ -753,14 +798,9 @@
     svg.appendChild(addSvg("line", { x1: midX, y1: pad, x2: midX, y2: H - pad, stroke: "#475569", "stroke-dasharray": "4,4" }));
     svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "4,4" }));
 
-    const colorIdx = entries.findIndex((e) => e.id === active.id);
-    const color = RRG_COLORS[Math.max(0, colorIdx) % RRG_COLORS.length];
-
-    if (trail.length === 0) {
-      sumEl.appendChild(el("strong", "", active.name));
-      sumEl.appendChild(el("span", "panel-note", "軌跡データなし（窓不足）"));
-      return;
-    }
+    const scaleText = addSvg("text", { x: pad + 6, y: H - pad - 6, fill: "#93a4be", "font-size": "9.5" });
+    scaleText.textContent = `R:${ratioBounds.min}-${ratioBounds.max} / M:${momBounds.min}-${momBounds.max}`;
+    svg.appendChild(scaleText);
 
     const mapped = trail.map((pt, idx) => {
       const r = Number(pt.rs_ratio ?? 100);
@@ -770,9 +810,9 @@
         date: pt.date || "-",
         ratio: r,
         mom: m,
-        quadrant: pt.quadrant || "-",
-        x: mapCoord(r, minRatio, maxRatio, pad + 10, W - pad - 10),
-        y: mapCoord(m, minMom, maxMom, H - pad - 10, pad + 10),
+        quadrant: quadrantFromCoords(r, m),
+        x: mapCoord(r, ratioBounds.min, ratioBounds.max, pad + 10, W - pad - 10),
+        y: mapCoord(m, momBounds.min, momBounds.max, H - pad - 10, pad + 10),
       };
     });
 
