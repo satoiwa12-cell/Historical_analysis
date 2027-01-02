@@ -1,6 +1,6 @@
 name: J-Quants Smoke Test
 
-on:
+"on":
   workflow_dispatch:
     inputs:
       from_date:
