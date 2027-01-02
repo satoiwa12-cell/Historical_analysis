@@ -124,6 +124,30 @@ def _detect_sell_climax(proxy_rows_list: list[list[dict[str, Any]]]) -> tuple[bo
     return qualifying_days >= 2, qualifying_days
 
 
+def _calc_yf_external_proxy(macro_series_map: dict[str, pd.Series]) -> dict[str, Any]:
+    keys = ("copper", "sox", "taiwan", "bdry")
+    chgs: list[float] = []
+    above_cnt = 0
+    used = 0
+    for k in keys:
+        st = _calc_trigger_stats(macro_series_map.get(k, pd.Series(dtype=float)), "up")
+        if st["available"]:
+            used += 1
+            chgs.append(float(st["chg_20d_pct"]))
+            if st["above_ma20"]:
+                above_cnt += 1
+    if used == 0:
+        return {"score": 0.0, "avg_chg_20d_pct": 0.0, "above_ma20_ratio": 0.0, "used_count": 0}
+    avg_chg = float(np.mean(chgs))
+    score = float(np.clip(avg_chg / 10.0, -1.0, 1.0))
+    return {
+        "score": round(score, 3),
+        "avg_chg_20d_pct": round(avg_chg, 2),
+        "above_ma20_ratio": round(above_cnt / used, 2),
+        "used_count": used,
+    }
+
+
 def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[str, Any]) -> dict[str, Any]:
     eq_yf = macro_snap.get("equities_yf", {})
     yf_bench = eq_yf.get("benchmark", [])
@@ -138,6 +162,7 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
     sources = macro_snap.get("sources", {})
     mof_src = sources.get("mof_jgb", {})
     fred_src = sources.get("fred", {})
+    estat_src = sources.get("meti_iip", {})
     yf_src = sources.get("yfinance", {})
 
     macro_series_map: dict[str, pd.Series] = {}
@@ -158,6 +183,8 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         if isinstance(fred_series_raw, dict)
         else pd.Series(dtype=float)
     )
+
+    estat_s = _series_from_rows(estat_src.get("series", []), "value")
 
     yf_prices_map = eq_yf.get("prices", {})
     jq_prices_map = jq_snap.get("prices", {}) if jq_ok else {}
@@ -269,9 +296,18 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         pct = ((val - prev20) / abs(prev20) * 100.0) if prev20 != 0 else 0.0
         return {"val": round(val, 2), "chg_20d_pct": round(pct, 2), "above_ma20": bool(val >= ma20)}
 
+    ext_proxy = _calc_yf_external_proxy(macro_series_map)
+
     ratio_val = round(float(ratio_s.iloc[-1]), 3) if len(ratio_s) else 1.0
     ratio_prev = float(ratio_s.iloc[-2]) if len(ratio_s) >= 2 else ratio_val
-    if ratio_val > ratio_prev + 0.002:
+    if ext_proxy["used_count"] > 0:
+        if ext_proxy["avg_chg_20d_pct"] >= 1.5:
+            phase = f"外需日次改善({ext_proxy['avg_chg_20d_pct']:+.1f}%)"
+        elif ext_proxy["avg_chg_20d_pct"] <= -1.5:
+            phase = f"外需日次減速({ext_proxy['avg_chg_20d_pct']:+.1f}%)"
+        else:
+            phase = f"外需日次横ばい({ext_proxy['avg_chg_20d_pct']:+.1f}%)"
+    elif ratio_val > ratio_prev + 0.002:
         phase = "在庫調整末期〜積み増し初期"
     elif ratio_val < ratio_prev - 0.002:
         phase = "在庫積み上がり・警戒"
@@ -279,6 +315,27 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         phase = "横ばい・移行期"
 
     fred_stale = int(fred_src.get("stale_days", 9999))
+    fred_anomaly = bool(fred_src.get("ratio_anomaly", False))
+
+    if len(estat_s) >= 2:
+        iip_val = round(float(estat_s.iloc[-1]), 1)
+        iip_prev = float(estat_s.iloc[-2])
+        iip_mom_pct = round(((iip_val - iip_prev) / abs(iip_prev) * 100.0), 2) if iip_prev != 0 else 0.0
+        jp_iip = {
+            "available": True,
+            "val": iip_val,
+            "mom_pct": iip_mom_pct,
+            "last_obs_date": estat_src.get("last_obs_date"),
+        }
+    else:
+        jp_iip = {
+            "available": False,
+            "val": None,
+            "mom_pct": 0.0,
+            "last_obs_date": estat_src.get("last_obs_date"),
+            "status": "ID未設定" if estat_src.get("skipped") else "取得待ち",
+        }
+
     macro_summary = {
         "usdjpy": _bar_entry(usdjpy_s, is_bp=False),
         "jgb_10y": _bar_entry(jgb_s, is_bp=True),
@@ -286,17 +343,20 @@ def analyze(config: dict[str, Any], jq_snap: dict[str, Any], macro_snap: dict[st
         "order_inv_ratio": {
             "val": ratio_val,
             "phase": phase,
-            "stale": fred_stale > 45,
+            "last_obs_date": fred_src.get("last_obs_date"),
+            "stale": fred_stale > 105,
+            "anomaly": fred_anomaly,
+            "yf_proxy": ext_proxy,
         },
+        "jp_iip": jp_iip,
     }
 
-    yf_missing_all = sorted(
-        set(yf_src.get("missing", [])) | set(eq_yf.get("missing", []))
-    )
+    yf_missing_all = sorted(set(yf_src.get("missing", [])) | set(eq_yf.get("missing", [])))
     data_status = {
         "jquants_ok": bool(eq_yf.get("ok") or jq_ok),
         "mof_stale_days": int(mof_src.get("stale_days", 9999)),
         "fred_stale_days": fred_stale,
+        "estat_ok": bool(estat_src.get("ok")),
         "yfinance_missing": yf_missing_all,
         "fallback_used": bool(
             (not jq_ok)
