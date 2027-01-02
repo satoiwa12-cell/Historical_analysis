@@ -29,4 +29,4 @@ jobs:
           ESTAT_IIP_STATS_DATA_ID: ${{ secrets.ESTAT_IIP_STATS_DATA_ID }}
           ESTAT_IIP_CD_CAT01: ${{ vars.ESTAT_IIP_CD_CAT01 }}
           ESTAT_IIP_CD_TAB: ${{ vars.ESTAT_IIP_CD_TAB }}
-        run: python scripts/estat_smoke.py
+        run: python scripts/estat_meta.py
