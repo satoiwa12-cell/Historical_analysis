@@ -80,6 +80,16 @@ jobs:
             fi
           done
 
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "DRY_RUN=true: skipping 3_analyze_jp.py and 4_score_export.py (jquants_snapshot.json is not written in dry-run)"
+            exit 0
+          fi
+
+          if [ ! -f "data/raw/jquants_snapshot.json" ]; then
+            echo "::error::Missing data/raw/jquants_snapshot.json"
+            exit 20
+          fi
+
           python scripts/3_analyze_jp.py \
             --config config/jp_sectors.json \
             --jquants data/raw/jquants_snapshot.json \
@@ -91,6 +101,26 @@ jobs:
             --calc data/calc/analyzed_metrics.json \
             --out data/dashboard.json
 
+      - name: Build trends.json (isolated)
+        if: always()
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "${DRY_RUN}" = "true" ]; then
+            python scripts/build_trends.py \
+              --dashboard data/dashboard.json \
+              --snapshot data/raw/macro_snapshot.json \
+              --output data/trends.json \
+              --dry-run || true
+          elif [ -f "data/raw/macro_snapshot.json" ]; then
+            python scripts/build_trends.py \
+              --dashboard data/dashboard.json \
+              --snapshot data/raw/macro_snapshot.json \
+              --output data/trends.json || echo "::warning::build_trends.py failed; keeping existing data/trends.json"
+          else
+            echo "::warning::macro_snapshot.json not found; skipping build_trends.py"
+          fi
+
       - name: Upload raw and calc artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -99,21 +129,26 @@ jobs:
           path: |
             data/raw/*.json
             data/calc/*.json
+            data/trends.json
           retention-days: 14
           if-no-files-found: ignore
 
       - name: Commit and push dashboard.json if changed
+        if: ${{ inputs.dry_run != true }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add data/dashboard.json
+          if [ -f "data/trends.json" ]; then
+            git add data/trends.json
+          fi
           if git diff --cached --quiet; then
-            echo "No changes to data/dashboard.json"
+            echo "No changes to dashboard.json / trends.json"
             exit 0
           fi
 
-          git commit -m "chore(data): update dashboard.json [skip ci]"
+          git commit -m "chore(data): update dashboard.json and trends.json [skip ci]"
           git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
           git push origin "${GITHUB_REF_NAME}"
