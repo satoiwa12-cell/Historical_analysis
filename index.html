@@ -102,19 +102,63 @@
     <section id="tab-trends" class="hidden">
       <div class="panel">
         <div class="panel-header">
-          <div class="panel-title">マクロ5指標 推移</div>
+          <div class="panel-title" id="trends-panel-title">マクロ5指標 推移</div>
           <div class="panel-note" id="trends-meta">確認中...</div>
         </div>
-        <div class="toolbar" id="trend-metric-chips">
-          <button class="chip active" data-metric="usdjpy" type="button">USD/JPY</button>
-          <button class="chip" data-metric="jgb_10y" type="button">10年国債</button>
-          <button class="chip" data-metric="taiwan_idx" type="button">台湾加権</button>
-          <button class="chip" data-metric="order_inv_ratio" type="button">受注/在庫比</button>
-          <button class="chip" data-metric="jp_iip" type="button">国内製造業</button>
+        <div class="subtabs" id="trend-subtabs" role="tablist" aria-label="推移サブ切替">
+          <button class="subtab-btn active" data-subtab="macro" type="button" role="tab">マクロ5指標</button>
+          <button class="subtab-btn" data-subtab="synth" type="button" role="tab">合成指数</button>
+          <button class="subtab-btn" data-subtab="trail" type="button" role="tab">RRG軌跡</button>
         </div>
-        <div class="trend-summary" id="trend-summary"></div>
-        <svg id="trend-svg" class="trend-svg" viewBox="0 0 640 240" aria-label="マクロ指標推移グラフ"></svg>
-        <div class="trend-axis-foot" id="trend-axis-foot"></div>
+
+        <div id="trend-sub-macro">
+          <div class="toolbar" id="trend-metric-chips">
+            <button class="chip active" data-metric="usdjpy" type="button">USD/JPY</button>
+            <button class="chip" data-metric="jgb_10y" type="button">10年国債</button>
+            <button class="chip" data-metric="taiwan_idx" type="button">台湾加権</button>
+            <button class="chip" data-metric="order_inv_ratio" type="button">受注/在庫比</button>
+            <button class="chip" data-metric="jp_iip" type="button">国内製造業</button>
+          </div>
+          <div class="trend-summary" id="trend-summary"></div>
+          <svg id="trend-svg" class="trend-svg" viewBox="0 0 640 240" aria-label="マクロ指標推移グラフ"></svg>
+          <div class="trend-axis-foot" id="trend-axis-foot"></div>
+        </div>
+
+        <div id="trend-sub-synth" class="hidden">
+          <div class="toolbar" id="synth-sector-chips"></div>
+          <div class="trend-summary" id="synth-summary"></div>
+          <svg id="synth-svg" class="trend-svg" viewBox="0 0 640 240" aria-label="セクター合成指数推移グラフ"></svg>
+          <div class="trend-axis-foot" id="synth-axis-foot"></div>
+        </div>
+
+        <div id="trend-sub-trail" class="hidden">
+          <div class="toolbar" id="trail-sector-chips"></div>
+          <div class="trend-summary" id="trail-summary"></div>
+          <div class="rrg-frame">
+            <div class="rrg-axis-row">
+              <div class="rrg-axis-mid">
+                <strong>Improving</strong>
+                <span class="rrg-axis-side">RS弱・勢い強</span>
+              </div>
+              <div class="rrg-axis-mid">
+                <span class="rrg-axis-side">RS強・勢い強</span>
+                <strong>Leading</strong>
+              </div>
+            </div>
+            <svg id="trail-svg" class="rrg-svg" viewBox="0 0 360 360" aria-label="RRG軌跡マップ"></svg>
+            <div class="rrg-axis-row">
+              <div class="rrg-axis-mid">
+                <strong>Lagging</strong>
+                <span class="rrg-axis-side">RS弱・勢い弱</span>
+              </div>
+              <div class="rrg-axis-mid">
+                <span class="rrg-axis-side">RS強・勢い弱</span>
+                <strong>Weakening</strong>
+              </div>
+            </div>
+          </div>
+          <div class="trail-steps" id="trail-steps"></div>
+        </div>
       </div>
     </section>
   </main>
