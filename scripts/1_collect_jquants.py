@@ -26,7 +26,10 @@ class FetchResult:
 
 
 def normalize_code_5d(code: Any) -> str:
-    digits = "".join(ch for ch in str(code) if ch.isdigit())
+    raw = str(code).strip()
+    if raw.endswith(".T"):
+        raw = raw[:-2]
+    digits = "".join(ch for ch in raw if ch.isdigit())
     if len(digits) == 4:
         return f"{digits}0"
     return digits
@@ -123,13 +126,21 @@ def load_target_codes(config_path: Path) -> list[str]:
     for sec in sector_items:
         if not isinstance(sec, dict):
             continue
-        for key in ("codes", "tickers", "proxy_codes"):
+        loaded_from_sec = False
+        for key in ("proxies", "codes", "tickers", "proxy_codes"):
             vals = sec.get(key)
-            if isinstance(vals, list):
+            if isinstance(vals, list) and vals:
                 for raw in vals:
                     norm = normalize_code_5d(raw)
                     if norm and norm not in codes:
                         codes.append(norm)
+                loaded_from_sec = True
+                break
+        if not loaded_from_sec and isinstance(sec.get("yf_proxies"), list):
+            for raw in sec["yf_proxies"]:
+                norm = normalize_code_5d(raw)
+                if norm and norm not in codes:
+                    codes.append(norm)
     return codes
 
 
