@@ -304,12 +304,17 @@ def _parse_estat_time(raw: str) -> str | None:
     m = re.match(r"^(\d{4})(\d{2})(?:00)?$", s)
     if m:
         return f"{m.group(1)}-{m.group(2)}-01"
+    m_iso = re.match(r"^(\d{4})-(\d{2})(?:-\d{2})?$", s)
+    if m_iso:
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-01"
     return None
 
 
 def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, Any]:
     app_id = os.environ.get("ESTAT_APP_ID", "").strip()
     stats_data_id = os.environ.get("ESTAT_IIP_STATS_DATA_ID", "").strip()
+    cd_cat01 = os.environ.get("ESTAT_IIP_CD_CAT01", "").strip()
+    cd_tab = os.environ.get("ESTAT_IIP_CD_TAB", "").strip()
 
     if not app_id or not stats_data_id:
         if prev and prev.get("series"):
@@ -333,32 +338,51 @@ def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, 
             "series": [],
         }
 
+    params: dict[str, Any] = {
+        "appId": app_id,
+        "statsDataId": stats_data_id,
+        "limit": 10000,
+        "metaGetFlg": "N",
+        "cntGetFlg": "N",
+    }
+    if cd_cat01:
+        params["cdCat01"] = cd_cat01
+    if cd_tab:
+        params["cdTab"] = cd_tab
+
     try:
         resp = requests.get(
             "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData",
-            params={
-                "appId": app_id,
-                "statsDataId": stats_data_id,
-                "limit": 5000,
-                "metaGetFlg": "N",
-                "cntGetFlg": "N",
-            },
+            params=params,
             timeout=30,
         )
         resp.raise_for_status()
-        data_obj = resp.json().get("GET_STATS_DATA", {}).get("STATISTICAL_DATA", {}).get("DATA_INF", {})
+        root_obj = resp.json().get("GET_STATS_DATA", {})
+        result_obj = root_obj.get("RESULT", {})
+        status_code = str(result_obj.get("STATUS", "0"))
+        if status_code not in ("0", "1"):
+            err_msg = str(result_obj.get("ERROR_MSG", "e-Stat API error"))
+            raise RuntimeError(f"e-Stat STATUS={status_code}: {err_msg}")
+
+        data_obj = root_obj.get("STATISTICAL_DATA", {}).get("DATA_INF", {})
         values = data_obj.get("VALUE", [])
         if isinstance(values, dict):
             values = [values]
+        if not isinstance(values, list):
+            values = []
 
         by_date: dict[str, float] = {}
         for row in values:
+            if not isinstance(row, dict):
+                continue
             d_iso = _parse_estat_time(row.get("@time", ""))
             if not d_iso:
                 continue
             try:
                 val = float(row.get("$", ""))
             except (TypeError, ValueError):
+                continue
+            if val != val:
                 continue
             by_date[d_iso] = val
 
@@ -661,13 +685,20 @@ def main() -> int:
         return EXIT_COLLECT
 
     atomic_write_json(args.out, payload, allow_nan=False)
+    estat_failed = (not estat_src.get("skipped", False)) and (not estat_src.get("ok", False))
     partial = (
         (not mof_src["ok"])
         or (not fred_src["ok"])
+        or estat_failed
         or (not eq_yf["ok"])
         or bool(yf_src.get("missing"))
         or bool(eq_yf.get("missing"))
-        or bool(mof_src.get("fallback_used") or fred_src.get("fallback_used") or yf_src.get("fallback_used"))
+        or bool(
+            mof_src.get("fallback_used")
+            or fred_src.get("fallback_used")
+            or estat_src.get("fallback_used")
+            or yf_src.get("fallback_used")
+        )
     )
     exit_code = EXIT_PARTIAL if partial else EXIT_OK
     print(f"[OK] wrote {args.out} (exit={exit_code})")
