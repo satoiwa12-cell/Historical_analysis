@@ -96,7 +96,16 @@
       footR: ratio.stale ? "遅延" : "最新",
       stale: Boolean(ratio.stale),
     });
-
+    
+    const iip = macroBar.jp_iip || {};
+    cards.push({
+      label: "国内製造業(e-Stat)",
+      val: iip.available ? Number(iip.val).toFixed(1) : "-",
+      footL: iip.available ? `前月比 ${formatSigned(iip.mom_pct, "%")}` : (iip.status || "未設定"),
+      footR: iip.available ? (iip.last_obs_date || "").slice(0, 7) : "任意",
+      stale: false,
+    });
+    
     for (const c of cards) {
       const card = el("div", `macro-card ${c.stale ? "stale" : ""}`.trim());
       card.appendChild(el("div", "macro-label", c.label));
