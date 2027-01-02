@@ -2,21 +2,22 @@
   "meta": {
     "system": "cyclical-jp",
     "as_of_date": "2026-12-30",
-    "updated_at": "2027-01-02 01:43:26 JST",
+    "updated_at": "2027-01-02 09:55:06 JST",
     "lookback_short_years": 5,
     "lookback_long_years": 15,
     "data_status": {
       "jquants_ok": true,
       "mof_stale_days": 8,
       "fred_stale_days": 93,
+      "estat_ok": false,
       "yfinance_missing": [],
       "fallback_used": true
     }
   },
   "macro_bar": {
     "usdjpy": {
-      "val": 162.55,
-      "chg_20d_pct": 1.23,
+      "val": 162.43,
+      "chg_20d_pct": 1.07,
       "above_ma20": true
     },
     "jgb_10y": {
@@ -31,8 +32,23 @@
     },
     "order_inv_ratio": {
       "val": 0.699,
-      "phase": "在庫調整末期〜積み増し初期",
-      "stale": true
+      "phase": "外需日次改善(+3.7%)",
+      "last_obs_date": "2026-10-01",
+      "stale": false,
+      "anomaly": false,
+      "yf_proxy": {
+        "score": 0.366,
+        "avg_chg_20d_pct": 3.67,
+        "above_ma20_ratio": 0.75,
+        "used_count": 4
+      }
+    },
+    "jp_iip": {
+      "available": false,
+      "val": null,
+      "mom_pct": 0.0,
+      "last_obs_date": null,
+      "status": "ID未設定"
     }
   },
   "sectors": [
