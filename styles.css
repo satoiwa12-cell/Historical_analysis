@@ -308,7 +308,7 @@ html, body {
 }
 
 .panel-title { font-size: 13px; font-weight: 700; }
-.panel-note { font-size: 11px; color: var(--muted); }
+.panel-note { font-size: 11px; color: var(--muted); white-space: nowrap; }
 
 .rrg-frame {
   display: flex;
@@ -329,6 +329,7 @@ html, body {
 .rrg-axis-row strong {
   color: var(--text);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .rrg-axis-mid {
@@ -418,13 +419,19 @@ svg.rrg-svg {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 6px 10px;
   padding: 8px 10px;
   margin-bottom: 8px;
   border-radius: 8px;
   background: var(--panel-2);
   border: 1px solid var(--border);
   font-size: 12px;
+}
+
+.trend-summary > span,
+.trend-summary > strong {
+  white-space: nowrap;
 }
 
 svg.trend-svg {
@@ -438,11 +445,16 @@ svg.trend-svg {
 
 .trend-axis-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 10px;
   margin-top: 6px;
   font-size: 11px;
   color: var(--muted);
+}
+
+.trend-axis-foot span {
+  white-space: nowrap;
 }
 
 .trail-steps {
@@ -459,6 +471,7 @@ svg.trend-svg {
   border: 1px solid var(--border);
   font-size: 11px;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .trail-step-pill.latest {
