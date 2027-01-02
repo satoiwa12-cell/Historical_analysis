@@ -36,7 +36,9 @@
     dashboard: null,
     history: null,
     trends: null,
+    trendSubtab: "macro",
     trendMetric: "usdjpy",
+    trendSectorId: null,
     glossary: FALLBACK_GLOSSARY,
     glossaryScope: "ALL",
     glossaryQuery: "",
@@ -55,10 +57,46 @@
     return node;
   }
 
+  function addSvg(tag, attrs) {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    return n;
+  }
+
   function formatSigned(val, suffix = "") {
     if (typeof val !== "number" || Number.isNaN(val)) return "-";
     const sign = val > 0 ? "+" : "";
     return `${sign}${val}${suffix}`;
+  }
+
+  function getSectorEntries() {
+    const sectorsObj = state.trends?.sectors;
+    if (!sectorsObj || typeof sectorsObj !== "object") return [];
+    const orderMap = new Map();
+    (state.dashboard?.sectors || []).forEach((s, idx) => orderMap.set(s.id, idx));
+    return Object.entries(sectorsObj)
+      .filter(([, v]) => v && typeof v === "object")
+      .map(([id, v], idx) => ({
+        id: v.id || id,
+        name: v.name || id,
+        data: v,
+        order: orderMap.has(v.id || id) ? orderMap.get(v.id || id) : 100 + idx,
+      }))
+      .sort((a, b) => a.order - b.order);
+  }
+
+  function ensureTrendSectorId(entries) {
+    if (entries.length === 0) {
+      state.trendSectorId = null;
+      return null;
+    }
+    const exists = entries.some((e) => e.id === state.trendSectorId);
+    if (!exists) {
+      state.trendSectorId = state.selectedRrgId && entries.some((e) => e.id === state.selectedRrgId)
+        ? state.selectedRrgId
+        : entries[0].id;
+    }
+    return entries.find((e) => e.id === state.trendSectorId) || entries[0];
   }
 
   function renderHeaderAndStatus(meta) {
@@ -297,12 +335,6 @@
     const minMom = 80;
     const maxMom = 120;
 
-    function addSvg(tag, attrs) {
-      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-      return n;
-    }
-
     function mapCoord(val, minV, maxV, outMin, outMax) {
       const clamped = Math.max(minV, Math.min(maxV, val));
       return outMin + ((clamped - minV) / (maxV - minV)) * (outMax - outMin);
@@ -481,7 +513,84 @@
     }
   }
 
-  function renderTrends() {
+  function renderLineChartSvg(svg, validPoints, lineColor, maKey = "ma20") {
+    svg.replaceChildren();
+    const W = 640;
+    const H = 240;
+    const padL = 52;
+    const padR = 16;
+    const padT = 16;
+    const padB = 24;
+
+    const values = validPoints.map((p) => p.value);
+    const maVals = validPoints
+      .map((p) => (typeof p[maKey] === "number" && !Number.isNaN(p[maKey]) ? p[maKey] : null))
+      .filter((v) => v !== null);
+    const allVals = maVals.length ? values.concat(maVals) : values;
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(...allVals);
+    const span = Math.max(1e-9, maxV - minV);
+
+    const xAt = (i) =>
+      validPoints.length === 1
+        ? (padL + W - padR) / 2
+        : padL + (i / (validPoints.length - 1)) * (W - padL - padR);
+    const yAt = (v) => padT + (1 - (v - minV) / span) * (H - padT - padB);
+
+    for (let k = 0; k <= 2; k++) {
+      const ratio = k / 2;
+      const y = padT + ratio * (H - padT - padB);
+      const val = (maxV - ratio * span).toFixed(maxV < 10 ? 2 : 1);
+      svg.appendChild(addSvg("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#263248", "stroke-dasharray": "3,3" }));
+      const t = addSvg("text", { x: 6, y: y + 4, fill: "#93a4be", "font-size": "11" });
+      t.textContent = val;
+      svg.appendChild(t);
+    }
+
+    const linePts = validPoints.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.value).toFixed(1)}`).join(" ");
+    svg.appendChild(
+      addSvg("polyline", {
+        fill: "none",
+        stroke: lineColor,
+        "stroke-width": 2.4,
+        points: linePts,
+      })
+    );
+
+    const maPts = validPoints
+      .map((p, i) =>
+        typeof p[maKey] === "number" && !Number.isNaN(p[maKey])
+          ? `${xAt(i).toFixed(1)},${yAt(p[maKey]).toFixed(1)}`
+          : null
+      )
+      .filter(Boolean);
+    if (maPts.length >= 2) {
+      svg.appendChild(
+        addSvg("polyline", {
+          fill: "none",
+          stroke: "#f59e0b",
+          "stroke-width": 1.6,
+          "stroke-dasharray": "5,3",
+          points: maPts.join(" "),
+        })
+      );
+    }
+  }
+
+  function renderSectorChips(containerId, entries, activeId, onSelect) {
+    const box = document.getElementById(containerId);
+    if (!box) return;
+    box.replaceChildren();
+    entries.forEach((entry, idx) => {
+      const chip = el("button", `chip ${entry.id === activeId ? "active" : ""}`.trim());
+      chip.type = "button";
+      chip.textContent = `${idx + 1}. ${entry.name}`;
+      chip.addEventListener("click", () => onSelect(entry.id));
+      box.appendChild(chip);
+    });
+  }
+
+  function renderTrendMacro() {
     const metaEl = document.getElementById("trends-meta");
     const sumEl = document.getElementById("trend-summary");
     const svg = document.getElementById("trend-svg");
@@ -524,64 +633,227 @@
     sumEl.appendChild(el("span", "", `最新: ${latest.value}${series.unit || ""} (${latest.date || "-"})`));
     sumEl.appendChild(el("span", "panel-note", `期間Min/Max: ${minV} / ${maxV}`));
 
-    const W = 640;
-    const H = 240;
-    const padL = 48;
-    const padR = 16;
-    const padT = 16;
-    const padB = 24;
-    const span = Math.max(1e-9, maxV - minV);
-
-    function addSvg(tag, attrs) {
-      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-      return n;
-    }
-
-    const xAt = (i) =>
-      validPoints.length === 1
-        ? (padL + W - padR) / 2
-        : padL + (i / (validPoints.length - 1)) * (W - padL - padR);
-    const yAt = (v) => padT + (1 - (v - minV) / span) * (H - padT - padB);
-
-    for (let k = 0; k <= 2; k++) {
-      const ratio = k / 2;
-      const y = padT + ratio * (H - padT - padB);
-      const val = (maxV - ratio * span).toFixed(maxV < 10 ? 2 : 1);
-      svg.appendChild(addSvg("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#263248", "stroke-dasharray": "3,3" }));
-      const t = addSvg("text", { x: 6, y: y + 4, fill: "#93a4be", "font-size": "11" });
-      t.textContent = val;
-      svg.appendChild(t);
-    }
-
-    const linePts = validPoints.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.value).toFixed(1)}`).join(" ");
-    svg.appendChild(
-      addSvg("polyline", {
-        fill: "none",
-        stroke: "#38bdf8",
-        "stroke-width": 2.4,
-        points: linePts,
-      })
-    );
-
-    const maPts = validPoints
-      .map((p, i) => (typeof p.ma20 === "number" && !Number.isNaN(p.ma20) ? `${xAt(i).toFixed(1)},${yAt(p.ma20).toFixed(1)}` : null))
-      .filter(Boolean);
-    if (maPts.length >= 2) {
-      svg.appendChild(
-        addSvg("polyline", {
-          fill: "none",
-          stroke: "#f59e0b",
-          "stroke-width": 1.6,
-          "stroke-dasharray": "5,3",
-          points: maPts.join(" "),
-        })
-      );
-    }
+    renderLineChartSvg(svg, validPoints, "#38bdf8", "ma20");
 
     footEl.appendChild(el("span", "", `始点: ${first.date || "-"}`));
     footEl.appendChild(el("span", "", "実線: 値 / 破線: MA20"));
     footEl.appendChild(el("span", "", `終点: ${latest.date || "-"}`));
+  }
+
+  function renderTrendSynth() {
+    const metaEl = document.getElementById("trends-meta");
+    const sumEl = document.getElementById("synth-summary");
+    const svg = document.getElementById("synth-svg");
+    const footEl = document.getElementById("synth-axis-foot");
+    if (!metaEl || !sumEl || !svg || !footEl) return;
+
+    svg.replaceChildren();
+    sumEl.replaceChildren();
+    footEl.replaceChildren();
+
+    const entries = getSectorEntries();
+    renderSectorChips("synth-sector-chips", entries, state.trendSectorId, (id) => {
+      state.trendSectorId = id;
+      renderTrendSynth();
+    });
+
+    const active = ensureTrendSectorId(entries);
+    if (!active) {
+      metaEl.textContent = "セクター推移データ未生成";
+      sumEl.appendChild(el("span", "empty-msg", "trends.sectors が未生成です"));
+      return;
+    }
+
+    const sec = active.data;
+    const dates = Array.isArray(sec.dates) ? sec.dates : [];
+    const synthArr = Array.isArray(sec.synth_index) ? sec.synth_index : [];
+    const ma20Arr = Array.isArray(sec.ma20) ? sec.ma20 : [];
+    const points = dates
+      .map((d, i) => ({
+        date: d,
+        value: typeof synthArr[i] === "number" && Number.isFinite(synthArr[i]) ? synthArr[i] : null,
+        ma20: typeof ma20Arr[i] === "number" && Number.isFinite(ma20Arr[i]) ? ma20Arr[i] : null,
+      }))
+      .filter((p) => p.value !== null);
+
+    if (points.length === 0) {
+      metaEl.textContent = `${active.name} / データなし`;
+      sumEl.appendChild(el("span", "empty-msg", "合成指数の有効データがありません"));
+      return;
+    }
+
+    const latest = points[points.length - 1];
+    const first = points[0];
+    const ret20 = sec.latest?.ret_20d_pct;
+    const status = state.trends?.sectors_meta?.status || "ok";
+    metaEl.textContent = `日次 / ${points.length}点（status: ${status}）`;
+
+    sumEl.appendChild(el("strong", "", `${active.name} 合成指数`));
+    sumEl.appendChild(el("span", "", `最新: ${latest.value.toFixed(2)} (${latest.date})`));
+    sumEl.appendChild(el("span", "panel-note", `20d: ${formatSigned(ret20, "%")} / ${sec.latest?.quadrant || "-"}`));
+
+    const colorIdx = entries.findIndex((e) => e.id === active.id);
+    const color = RRG_COLORS[Math.max(0, colorIdx) % RRG_COLORS.length];
+    renderLineChartSvg(svg, points, color, "ma20");
+
+    footEl.appendChild(el("span", "", `始点: ${first.date}`));
+    footEl.appendChild(el("span", "", "実線: 合成指数(基準100) / 破線: MA20"));
+    footEl.appendChild(el("span", "", `終点: ${latest.date}`));
+  }
+
+  function renderTrendTrail() {
+    const metaEl = document.getElementById("trends-meta");
+    const sumEl = document.getElementById("trail-summary");
+    const svg = document.getElementById("trail-svg");
+    const stepsEl = document.getElementById("trail-steps");
+    if (!metaEl || !sumEl || !svg || !stepsEl) return;
+
+    svg.replaceChildren();
+    sumEl.replaceChildren();
+    stepsEl.replaceChildren();
+
+    const entries = getSectorEntries();
+    renderSectorChips("trail-sector-chips", entries, state.trendSectorId, (id) => {
+      state.trendSectorId = id;
+      renderTrendTrail();
+    });
+
+    const active = ensureTrendSectorId(entries);
+    if (!active) {
+      metaEl.textContent = "RRG軌跡データ未生成";
+      sumEl.appendChild(el("span", "empty-msg", "trends.sectors が未生成です"));
+      return;
+    }
+
+    const sec = active.data;
+    const trail = Array.isArray(sec.rrg_trail) ? sec.rrg_trail : [];
+    const meta = state.trends?.sectors_meta || {};
+    metaEl.textContent = `刻み ${meta.trail_step_days || 5}日 / ${trail.length}点`;
+
+    const W = 360;
+    const H = 360;
+    const pad = 18;
+    const minRatio = 80;
+    const maxRatio = 120;
+    const minMom = 80;
+    const maxMom = 120;
+
+    function mapCoord(val, minV, maxV, outMin, outMax) {
+      const clamped = Math.max(minV, Math.min(maxV, val));
+      return outMin + ((clamped - minV) / (maxV - minV)) * (outMax - outMin);
+    }
+
+    const midX = mapCoord(100, minRatio, maxRatio, pad, W - pad);
+    const midY = mapCoord(100, minMom, maxMom, H - pad, pad);
+
+    svg.appendChild(addSvg("rect", { x: pad, y: pad, width: midX - pad, height: midY - pad, fill: "rgba(56,189,248,0.07)" }));
+    svg.appendChild(addSvg("rect", { x: midX, y: pad, width: W - pad - midX, height: midY - pad, fill: "rgba(34,197,94,0.07)" }));
+    svg.appendChild(addSvg("rect", { x: pad, y: midY, width: midX - pad, height: H - pad - midY, fill: "rgba(148,163,184,0.06)" }));
+    svg.appendChild(addSvg("rect", { x: midX, y: midY, width: W - pad - midX, height: H - pad - midY, fill: "rgba(245,158,11,0.07)" }));
+    svg.appendChild(addSvg("line", { x1: midX, y1: pad, x2: midX, y2: H - pad, stroke: "#475569", "stroke-dasharray": "4,4" }));
+    svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "4,4" }));
+
+    const colorIdx = entries.findIndex((e) => e.id === active.id);
+    const color = RRG_COLORS[Math.max(0, colorIdx) % RRG_COLORS.length];
+
+    if (trail.length === 0) {
+      sumEl.appendChild(el("strong", "", active.name));
+      sumEl.appendChild(el("span", "panel-note", "軌跡データなし（窓不足）"));
+      return;
+    }
+
+    const mapped = trail.map((pt, idx) => {
+      const r = Number(pt.rs_ratio ?? 100);
+      const m = Number(pt.rs_momentum ?? 100);
+      return {
+        idx: idx + 1,
+        date: pt.date || "-",
+        ratio: r,
+        mom: m,
+        quadrant: pt.quadrant || "-",
+        x: mapCoord(r, minRatio, maxRatio, pad + 10, W - pad - 10),
+        y: mapCoord(m, minMom, maxMom, H - pad - 10, pad + 10),
+      };
+    });
+
+    if (mapped.length >= 2) {
+      svg.appendChild(
+        addSvg("polyline", {
+          fill: "none",
+          stroke: color,
+          "stroke-width": 2.2,
+          "stroke-opacity": "0.85",
+          points: mapped.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "),
+        })
+      );
+    }
+
+    mapped.forEach((p, idx) => {
+      const isLast = idx === mapped.length - 1;
+      svg.appendChild(
+        addSvg("circle", {
+          cx: p.x,
+          cy: p.y,
+          r: isLast ? 9 : 5.5,
+          fill: isLast ? color : "#0d1320",
+          stroke: color,
+          "stroke-width": isLast ? 2.2 : 1.6,
+        })
+      );
+      const t = addSvg("text", {
+        x: p.x,
+        y: p.y + (isLast ? 3.5 : -8),
+        fill: isLast ? "#0b0f17" : "#e6edf7",
+        "font-size": "9.5",
+        "font-weight": "700",
+        "text-anchor": "middle",
+      });
+      t.textContent = String(p.idx);
+      svg.appendChild(t);
+
+      const pill = el(
+        "div",
+        `trail-step-pill ${isLast ? "latest" : ""}`.trim(),
+        `${p.idx}. ${p.date.slice(5)} ${p.ratio.toFixed(1)}/${p.mom.toFixed(1)} (${p.quadrant})`
+      );
+      stepsEl.appendChild(pill);
+    });
+
+    const first = mapped[0];
+    const last = mapped[mapped.length - 1];
+    sumEl.appendChild(el("strong", "", `${active.name} RRG軌跡`));
+    sumEl.appendChild(el("span", "", `${first.quadrant} → ${last.quadrant}`));
+    sumEl.appendChild(el("span", "panel-note", `最新 ${last.ratio.toFixed(2)} / ${last.mom.toFixed(2)}`));
+  }
+
+  function renderTrends() {
+    const titleEl = document.getElementById("trends-panel-title");
+    const macroPane = document.getElementById("trend-sub-macro");
+    const synthPane = document.getElementById("trend-sub-synth");
+    const trailPane = document.getElementById("trend-sub-trail");
+    if (!macroPane || !synthPane || !trailPane) return;
+
+    const sub = state.trendSubtab || "macro";
+    macroPane.classList.toggle("hidden", sub !== "macro");
+    synthPane.classList.toggle("hidden", sub !== "synth");
+    trailPane.classList.toggle("hidden", sub !== "trail");
+
+    document.querySelectorAll("#trend-subtabs .subtab-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.subtab === sub);
+    });
+
+    if (sub === "synth") {
+      if (titleEl) titleEl.textContent = "セクター合成指数 推移";
+      renderTrendSynth();
+      return;
+    }
+    if (sub === "trail") {
+      if (titleEl) titleEl.textContent = "RRG軌跡（ローテーション推移）";
+      renderTrendTrail();
+      return;
+    }
+    if (titleEl) titleEl.textContent = "マクロ5指標 推移";
+    renderTrendMacro();
   }
 
   function renderGlossary() {
@@ -703,6 +975,13 @@
       });
     });
 
+    document.querySelectorAll("#trend-subtabs .subtab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.trendSubtab = btn.dataset.subtab || "macro";
+        renderTrends();
+      });
+    });
+
     document.querySelectorAll("#tab-ranking .chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         state.filter = chip.dataset.filter;
@@ -722,7 +1001,7 @@
         document.querySelectorAll("#trend-metric-chips .chip").forEach((c) => {
           c.classList.toggle("active", c === chip);
         });
-        renderTrends();
+        renderTrendMacro();
       });
     });
 
