@@ -310,47 +310,76 @@ def _parse_estat_time(raw: str) -> str | None:
     return None
 
 
+def _build_estat_time_map(app_id: str, stats_data_id: str) -> dict[str, str]:
+    resp = requests.get(
+        "https://api.e-stat.go.jp/rest/3.0/app/json/getMetaInfo",
+        params={"appId": app_id, "statsDataId": stats_data_id},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    class_objs = (
+        resp.json()
+        .get("GET_META_INFO", {})
+        .get("METADATA_INF", {})
+        .get("CLASS_INF", {})
+        .get("CLASS_OBJ", [])
+    )
+    if isinstance(class_objs, dict):
+        class_objs = [class_objs]
+
+    time_map: dict[str, str] = {}
+    for obj in class_objs:
+        if not isinstance(obj, dict) or str(obj.get("@id", "")).lower() != "time":
+            continue
+        classes = obj.get("CLASS", [])
+        if isinstance(classes, dict):
+            classes = [classes]
+        for c in classes:
+            if not isinstance(c, dict):
+                continue
+            code = str(c.get("@code", "")).strip()
+            name = str(c.get("@name", "")).strip()
+            m = re.match(r"^(\d{4})(\d{2})$", name)
+            if code and m:
+                time_map[code] = f"{m.group(1)}-{m.group(2)}-01"
+    return time_map
+
+
 def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, Any]:
     app_id = os.environ.get("ESTAT_APP_ID", "").strip()
     stats_data_id = os.environ.get("ESTAT_IIP_STATS_DATA_ID", "").strip()
-    cd_cat01 = os.environ.get("ESTAT_IIP_CD_CAT01", "").strip()
+    cd_cat01 = os.environ.get("ESTAT_IIP_CD_CAT01", "").strip() or "0001000"
     cd_tab = os.environ.get("ESTAT_IIP_CD_TAB", "").strip()
 
+    has_prev = bool(prev and prev.get("series"))
     if not app_id or not stats_data_id:
-        if prev and prev.get("series"):
-            last_obs = prev.get("last_obs_date")
-            return {
-                "ok": False,
-                "skipped": True,
-                "reason": "ESTAT_APP_ID or ESTAT_IIP_STATS_DATA_ID not set",
-                "last_obs_date": last_obs,
-                "stale_days": _calc_stale_days(as_of_date, last_obs),
-                "fallback_used": True,
-                "series": prev["series"],
-            }
+        last_obs = prev.get("last_obs_date") if has_prev else None
         return {
             "ok": False,
             "skipped": True,
+            "status_reason": "skipped",
             "reason": "ESTAT_APP_ID or ESTAT_IIP_STATS_DATA_ID not set",
-            "last_obs_date": None,
-            "stale_days": 9999,
+            "last_obs_date": last_obs,
+            "stale_days": _calc_stale_days(as_of_date, last_obs) if has_prev else 9999,
             "fallback_used": False,
-            "series": [],
+            "cache_reused": has_prev,
+            "series": prev["series"] if has_prev else [],
         }
 
+    limit = 10000
     params: dict[str, Any] = {
         "appId": app_id,
         "statsDataId": stats_data_id,
-        "limit": 10000,
+        "cdCat01": cd_cat01,
+        "limit": limit,
         "metaGetFlg": "N",
         "cntGetFlg": "N",
     }
-    if cd_cat01:
-        params["cdCat01"] = cd_cat01
     if cd_tab:
         params["cdTab"] = cd_tab
 
     try:
+        time_map = _build_estat_time_map(app_id, stats_data_id)
         resp = requests.get(
             "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData",
             params=params,
@@ -371,12 +400,16 @@ def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, 
         if not isinstance(values, list):
             values = []
 
+        truncated = len(values) >= limit
         by_date: dict[str, float] = {}
+        unmatched_time = 0
         for row in values:
             if not isinstance(row, dict):
                 continue
-            d_iso = _parse_estat_time(row.get("@time", ""))
+            raw_time = str(row.get("@time", "")).strip()
+            d_iso = time_map.get(raw_time) or _parse_estat_time(raw_time)
             if not d_iso:
+                unmatched_time += 1
                 continue
             try:
                 val = float(row.get("$", ""))
@@ -388,38 +421,36 @@ def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, 
 
         series = [{"date": d, "value": by_date[d]} for d in sorted(by_date.keys())]
         if not series:
-            raise ValueError("e-Stat IIP returned zero valid rows")
+            raise ValueError(f"e-Stat IIP returned zero valid monthly rows (unmatched_time={unmatched_time})")
 
         last_obs = series[-1]["date"]
         return {
             "ok": True,
             "skipped": False,
+            "status_reason": "ok",
             "stats_data_id": stats_data_id,
+            "cd_cat01": cd_cat01,
+            "truncated": truncated,
+            "unmatched_time_rows": unmatched_time,
             "last_obs_date": last_obs,
             "stale_days": _calc_stale_days(as_of_date, last_obs),
             "fallback_used": False,
+            "cache_reused": False,
             "series": series[-240:],
         }
     except Exception as exc:
-        if prev and prev.get("series"):
-            last_obs = prev.get("last_obs_date")
-            return {
-                "ok": False,
-                "skipped": False,
-                "error": str(exc),
-                "last_obs_date": last_obs,
-                "stale_days": _calc_stale_days(as_of_date, last_obs),
-                "fallback_used": True,
-                "series": prev["series"],
-            }
+        last_obs = prev.get("last_obs_date") if has_prev else None
+        reason = "network_error" if isinstance(exc, requests.RequestException) else "api_error"
         return {
             "ok": False,
             "skipped": False,
+            "status_reason": "cache_fallback" if has_prev else reason,
             "error": str(exc),
-            "last_obs_date": None,
-            "stale_days": 9999,
-            "fallback_used": False,
-            "series": [],
+            "last_obs_date": last_obs,
+            "stale_days": _calc_stale_days(as_of_date, last_obs) if has_prev else 9999,
+            "fallback_used": has_prev,
+            "cache_reused": has_prev,
+            "series": prev["series"] if has_prev else [],
         }
 
 
@@ -620,9 +651,12 @@ def _build_dry_run_macro(config: dict[str, Any], as_of_date: str) -> dict[str, A
             "meti_iip": {
                 "ok": True,
                 "skipped": False,
+                "status_reason": "ok",
+                "truncated": False,
                 "last_obs_date": m_dates[-1],
                 "stale_days": _calc_stale_days(as_of_date, m_dates[-1]),
                 "fallback_used": False,
+                "cache_reused": False,
                 "series": iip_series,
             },
             "yfinance": {
@@ -686,6 +720,12 @@ def main() -> int:
 
     atomic_write_json(args.out, payload, allow_nan=False)
     estat_failed = (not estat_src.get("skipped", False)) and (not estat_src.get("ok", False))
+    real_fallback = bool(
+        mof_src.get("fallback_used")
+        or fred_src.get("fallback_used")
+        or estat_src.get("fallback_used")
+        or yf_src.get("fallback_used")
+    )
     partial = (
         (not mof_src["ok"])
         or (not fred_src["ok"])
@@ -693,12 +733,7 @@ def main() -> int:
         or (not eq_yf["ok"])
         or bool(yf_src.get("missing"))
         or bool(eq_yf.get("missing"))
-        or bool(
-            mof_src.get("fallback_used")
-            or fred_src.get("fallback_used")
-            or estat_src.get("fallback_used")
-            or yf_src.get("fallback_used")
-        )
+        or real_fallback
     )
     exit_code = EXIT_PARTIAL if partial else EXIT_OK
     print(f"[OK] wrote {args.out} (exit={exit_code})")
