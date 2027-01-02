@@ -1,6 +1,6 @@
 name: e-Stat Smoke Test
 
-"on":
+on:
   workflow_dispatch:
 
 permissions:
