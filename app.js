@@ -35,6 +35,8 @@
   const state = {
     dashboard: null,
     history: null,
+    trends: null,
+    trendMetric: "usdjpy",
     glossary: FALLBACK_GLOSSARY,
     glossaryScope: "ALL",
     glossaryQuery: "",
@@ -479,6 +481,109 @@
     }
   }
 
+  function renderTrends() {
+    const metaEl = document.getElementById("trends-meta");
+    const sumEl = document.getElementById("trend-summary");
+    const svg = document.getElementById("trend-svg");
+    const footEl = document.getElementById("trend-axis-foot");
+    if (!metaEl || !sumEl || !svg || !footEl) return;
+
+    svg.replaceChildren();
+    sumEl.replaceChildren();
+    footEl.replaceChildren();
+
+    const metric = state.trendMetric || "usdjpy";
+    const series = state.trends?.macro_series?.[metric];
+    const rawPoints = Array.isArray(series?.points) ? series.points : [];
+    const validPoints = rawPoints.filter(
+      (p) => p && typeof p.value === "number" && !Number.isNaN(p.value)
+    );
+
+    if (validPoints.length === 0) {
+      metaEl.textContent = "trends.json 未生成（スナップショット表示）";
+      const snap = state.dashboard?.macro_bar?.[metric];
+      if (snap && snap.val !== undefined) {
+        sumEl.appendChild(el("span", "", `直近値: ${snap.val}`));
+        sumEl.appendChild(el("span", "panel-note", "時系列データ追加後に折れ線を表示"));
+      } else {
+        sumEl.appendChild(el("span", "empty-msg", "表示できる推移データがありません"));
+      }
+      return;
+    }
+
+    const cadenceLabel = series.cadence === "monthly" ? "月次" : "日次";
+    metaEl.textContent = `${cadenceLabel} / ${validPoints.length}点（基準 ${state.trends.as_of_date || "-"}）`;
+
+    const values = validPoints.map((p) => p.value);
+    const minV = Math.min(...values);
+    const maxV = Math.max(...values);
+    const latest = validPoints[validPoints.length - 1];
+    const first = validPoints[0];
+
+    sumEl.appendChild(el("strong", "", series.label || metric));
+    sumEl.appendChild(el("span", "", `最新: ${latest.value}${series.unit || ""} (${latest.date || "-"})`));
+    sumEl.appendChild(el("span", "panel-note", `期間Min/Max: ${minV} / ${maxV}`));
+
+    const W = 640;
+    const H = 240;
+    const padL = 48;
+    const padR = 16;
+    const padT = 16;
+    const padB = 24;
+    const span = Math.max(1e-9, maxV - minV);
+
+    function addSvg(tag, attrs) {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+      return n;
+    }
+
+    const xAt = (i) =>
+      validPoints.length === 1
+        ? (padL + W - padR) / 2
+        : padL + (i / (validPoints.length - 1)) * (W - padL - padR);
+    const yAt = (v) => padT + (1 - (v - minV) / span) * (H - padT - padB);
+
+    for (let k = 0; k <= 2; k++) {
+      const ratio = k / 2;
+      const y = padT + ratio * (H - padT - padB);
+      const val = (maxV - ratio * span).toFixed(maxV < 10 ? 2 : 1);
+      svg.appendChild(addSvg("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "#263248", "stroke-dasharray": "3,3" }));
+      const t = addSvg("text", { x: 6, y: y + 4, fill: "#93a4be", "font-size": "11" });
+      t.textContent = val;
+      svg.appendChild(t);
+    }
+
+    const linePts = validPoints.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.value).toFixed(1)}`).join(" ");
+    svg.appendChild(
+      addSvg("polyline", {
+        fill: "none",
+        stroke: "#38bdf8",
+        "stroke-width": 2.4,
+        points: linePts,
+      })
+    );
+
+    const maPts = validPoints
+      .map((p, i) => (typeof p.ma20 === "number" && !Number.isNaN(p.ma20) ? `${xAt(i).toFixed(1)},${yAt(p.ma20).toFixed(1)}` : null))
+      .filter(Boolean);
+    if (maPts.length >= 2) {
+      svg.appendChild(
+        addSvg("polyline", {
+          fill: "none",
+          stroke: "#f59e0b",
+          "stroke-width": 1.6,
+          "stroke-dasharray": "5,3",
+          points: maPts.join(" "),
+        })
+      );
+    }
+
+    footEl.appendChild(el("span", "", `始点: ${first.date || "-"}`));
+    footEl.appendChild(el("span", "", "実線: 値 / 破線: MA20"));
+    footEl.appendChild(el("span", "", `終点: ${latest.date || "-"}`));
+  }
+
   function renderGlossary() {
     const listEl = document.getElementById("glossary-list");
     listEl.replaceChildren();
@@ -591,8 +696,10 @@
         document.getElementById("tab-ranking").classList.toggle("hidden", tab !== "ranking");
         document.getElementById("tab-rrg").classList.toggle("hidden", tab !== "rrg");
         document.getElementById("tab-history").classList.toggle("hidden", tab !== "history");
+        document.getElementById("tab-trends").classList.toggle("hidden", tab !== "trends");
         if (tab === "rrg") renderRrgMap();
         if (tab === "history") renderHistory();
+        if (tab === "trends") renderTrends();
       });
     });
 
@@ -607,6 +714,16 @@
     document.getElementById("sort-select").addEventListener("change", (e) => {
       state.sort = e.target.value;
       renderSectorList();
+    });
+
+    document.querySelectorAll("#trend-metric-chips .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.trendMetric = chip.dataset.metric;
+        document.querySelectorAll("#trend-metric-chips .chip").forEach((c) => {
+          c.classList.toggle("active", c === chip);
+        });
+        renderTrends();
+      });
     });
 
     document.getElementById("open-glossary-btn").addEventListener("click", () => openGlossary(null));
@@ -660,6 +777,15 @@
       }
     } catch (_) {
       state.history = null;
+    }
+
+    try {
+      const tRes = await fetch("data/trends.json", { cache: "no-store" });
+      if (tRes.ok) {
+        state.trends = await tRes.json();
+      }
+    } catch (_) {
+      state.trends = null;
     }
 
     try {
