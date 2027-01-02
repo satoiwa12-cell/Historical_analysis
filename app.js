@@ -1,12 +1,23 @@
 (() => {
   "use strict";
 
+  const RRG_COLORS = [
+    "#38bdf8",
+    "#34d399",
+    "#fbbf24",
+    "#c084fc",
+    "#fb7185",
+    "#2dd4bf",
+    "#fb923c",
+  ];
+
   const state = {
     dashboard: null,
     history: null,
     filter: "all",
     sort: "score_desc",
     openIds: new Set(),
+    selectedRrgId: null,
   };
 
   function el(tag, className, text) {
@@ -96,7 +107,7 @@
       footR: ratio.stale ? "遅延" : "最新",
       stale: Boolean(ratio.stale),
     });
-    
+
     const iip = macroBar.jp_iip || {};
     cards.push({
       label: "国内製造業(e-Stat)",
@@ -105,7 +116,7 @@
       footR: iip.available ? (iip.last_obs_date || "").slice(0, 7) : "任意",
       stale: false,
     });
-    
+
     for (const c of cards) {
       const card = el("div", `macro-card ${c.stale ? "stale" : ""}`.trim());
       card.appendChild(el("div", "macro-label", c.label));
@@ -217,16 +228,44 @@
     });
   }
 
+  function renderRrgSelectedInfo(points) {
+    const box = document.getElementById("rrg-selected");
+    if (!box) return;
+    const active = points.find((p) => p.id === state.selectedRrgId);
+    if (!active) {
+      box.textContent = "銘柄を選択すると Ratio / Mom / 象限を表示します";
+      return;
+    }
+    box.replaceChildren();
+    const left = el("div", "rrg-axis-mid");
+    const badge = el("span", "rrg-num-badge", String(active.num));
+    badge.style.background = active.color;
+    left.appendChild(badge);
+    left.appendChild(el("strong", "", active.name));
+    box.appendChild(left);
+    box.appendChild(
+      el(
+        "span",
+        "panel-note",
+        `${active.quadrant || "-"} / Ratio ${active.ratio.toFixed(2)} / Mom ${active.mom.toFixed(2)}`
+      )
+    );
+  }
+
   function renderRrgMap() {
     const svg = document.getElementById("rrg-svg");
     const legend = document.getElementById("rrg-legend");
     svg.replaceChildren();
     legend.replaceChildren();
 
-    const sectors = Array.isArray(state.dashboard?.sectors) ? state.dashboard.sectors : [];
-    const W = 400;
+    const sectors = Array.isArray(state.dashboard?.sectors) ? [...state.dashboard.sectors] : [];
+    const W = 360;
     const H = 360;
-    const pad = 28;
+    const pad = 18;
+    const minRatio = 80;
+    const maxRatio = 120;
+    const minMom = 80;
+    const maxMom = 120;
 
     function addSvg(tag, attrs) {
       const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -234,46 +273,142 @@
       return n;
     }
 
-    const midX = W / 2;
-    const midY = H / 2;
-
-    svg.appendChild(addSvg("rect", { x: pad, y: pad, width: midX - pad, height: midY - pad, fill: "rgba(56,189,248,0.08)" }));
-    svg.appendChild(addSvg("rect", { x: midX, y: pad, width: W - pad - midX, height: midY - pad, fill: "rgba(34,197,94,0.08)" }));
-    svg.appendChild(addSvg("rect", { x: pad, y: midY, width: midX - pad, height: H - pad - midY, fill: "rgba(148,163,184,0.07)" }));
-    svg.appendChild(addSvg("rect", { x: midX, y: midY, width: W - pad - midX, height: H - pad - midY, fill: "rgba(245,158,11,0.08)" }));
-
-    svg.appendChild(addSvg("line", { x1: midX, y1: pad, x2: midX, y2: H - pad, stroke: "#475569", "stroke-dasharray": "3,3" }));
-    svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "3,3" }));
-
-    const labels = [
-      [pad + 6, pad + 14, "Improving"],
-      [W - pad - 52, pad + 14, "Leading"],
-      [pad + 6, H - pad - 6, "Lagging"],
-      [W - pad - 64, H - pad - 6, "Weakening"],
-    ];
-    for (const [x, y, txt] of labels) {
-      const t = addSvg("text", { x, y, fill: "#94a3b8", "font-size": "10" });
-      t.textContent = txt;
-      svg.appendChild(t);
-    }
-
     function mapCoord(val, minV, maxV, outMin, outMax) {
       const clamped = Math.max(minV, Math.min(maxV, val));
       return outMin + ((clamped - minV) / (maxV - minV)) * (outMax - outMin);
     }
 
-    sectors.forEach((sec, i) => {
+    const midX = mapCoord(100, minRatio, maxRatio, pad, W - pad);
+    const midY = mapCoord(100, minMom, maxMom, H - pad, pad);
+
+    svg.appendChild(addSvg("rect", { x: pad, y: pad, width: midX - pad, height: midY - pad, fill: "rgba(56,189,248,0.07)" }));
+    svg.appendChild(addSvg("rect", { x: midX, y: pad, width: W - pad - midX, height: midY - pad, fill: "rgba(34,197,94,0.07)" }));
+    svg.appendChild(addSvg("rect", { x: pad, y: midY, width: midX - pad, height: H - pad - midY, fill: "rgba(148,163,184,0.06)" }));
+    svg.appendChild(addSvg("rect", { x: midX, y: midY, width: W - pad - midX, height: H - pad - midY, fill: "rgba(245,158,11,0.07)" }));
+
+    svg.appendChild(addSvg("line", { x1: midX, y1: pad, x2: midX, y2: H - pad, stroke: "#475569", "stroke-dasharray": "4,4" }));
+    svg.appendChild(addSvg("line", { x1: pad, y1: midY, x2: W - pad, y2: midY, stroke: "#475569", "stroke-dasharray": "4,4" }));
+
+    const axis100X = addSvg("text", { x: midX + 5, y: pad + 12, fill: "#64748b", "font-size": "10" });
+    axis100X.textContent = "Ratio 100";
+    svg.appendChild(axis100X);
+
+    const axis100Y = addSvg("text", { x: pad + 4, y: midY - 6, fill: "#64748b", "font-size": "10" });
+    axis100Y.textContent = "Mom 100";
+    svg.appendChild(axis100Y);
+
+    const points = sectors.map((sec, i) => {
       const ratio = Number(sec.details?.rrg_ratio ?? 100);
       const mom = Number(sec.details?.rrg_momentum ?? 100);
-      const cx = mapCoord(ratio, 92, 108, pad + 10, W - pad - 10);
-      const cy = mapCoord(mom, 108, 92, pad + 10, H - pad - 10);
-
-      svg.appendChild(addSvg("circle", { cx, cy, r: 7, fill: "#38bdf8", stroke: "#0b0f17", "stroke-width": 1.5 }));
-      const txt = addSvg("text", { x: cx + 9, y: cy + 3, fill: "#e6edf7", "font-size": "10" });
-      txt.textContent = `${i + 1}.${sec.name.slice(0, 4)}`;
-      svg.appendChild(txt);
-      legend.appendChild(el("span", "tag", `${i + 1}. ${sec.name} (${ratio}/${mom})`));
+      const baseX = mapCoord(ratio, minRatio, maxRatio, pad + 12, W - pad - 12);
+      const baseY = mapCoord(mom, minMom, maxMom, H - pad - 12, pad + 12);
+      return {
+        id: sec.id,
+        num: i + 1,
+        name: sec.name,
+        quadrant: sec.details?.rrg_quadrant || "",
+        ratio,
+        mom,
+        color: RRG_COLORS[i % RRG_COLORS.length],
+        baseX,
+        baseY,
+        x: baseX,
+        y: baseY,
+      };
     });
+
+    const minDist = 26;
+    for (let iter = 0; iter < 6; iter++) {
+      for (let i = 0; i < points.length; i++) {
+        for (let j = i + 1; j < points.length; j++) {
+          const dx = points[j].x - points[i].x;
+          const dy = points[j].y - points[i].y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < minDist) {
+            const angle = dist > 0.01 ? Math.atan2(dy, dx) : ((i + j) * 1.1);
+            const push = (minDist - dist) * 0.55;
+            points[i].x = Math.max(pad + 14, Math.min(W - pad - 14, points[i].x - Math.cos(angle) * push));
+            points[i].y = Math.max(pad + 14, Math.min(H - pad - 14, points[i].y - Math.sin(angle) * push));
+            points[j].x = Math.max(pad + 14, Math.min(W - pad - 14, points[j].x + Math.cos(angle) * push));
+            points[j].y = Math.max(pad + 14, Math.min(H - pad - 14, points[j].y + Math.sin(angle) * push));
+          }
+        }
+      }
+    }
+
+    if (!state.selectedRrgId && points.length > 0) {
+      state.selectedRrgId = points[0].id;
+    }
+
+    function selectPoint(id) {
+      state.selectedRrgId = id;
+      renderRrgMap();
+    }
+
+    for (const p of points) {
+      const isSelected = p.id === state.selectedRrgId;
+      if (Math.hypot(p.x - p.baseX, p.y - p.baseY) > 4) {
+        svg.appendChild(
+          addSvg("line", {
+            x1: p.baseX,
+            y1: p.baseY,
+            x2: p.x,
+            y2: p.y,
+            stroke: p.color,
+            "stroke-opacity": "0.55",
+            "stroke-width": "1.2",
+          })
+        );
+      }
+
+      const g = addSvg("g", { style: "cursor:pointer;" });
+      if (isSelected) {
+        g.appendChild(
+          addSvg("circle", {
+            cx: p.x,
+            cy: p.y,
+            r: 16,
+            fill: "none",
+            stroke: "#ffffff",
+            "stroke-width": 2,
+          })
+        );
+      }
+      g.appendChild(
+        addSvg("circle", {
+          cx: p.x,
+          cy: p.y,
+          r: 11,
+          fill: p.color,
+          stroke: "#0b0f17",
+          "stroke-width": 1.5,
+        })
+      );
+      const numText = addSvg("text", {
+        x: p.x,
+        y: p.y + 3.5,
+        fill: "#0b0f17",
+        "font-size": "10",
+        "font-weight": "800",
+        "text-anchor": "middle",
+      });
+      numText.textContent = String(p.num);
+      g.appendChild(numText);
+      g.addEventListener("click", () => selectPoint(p.id));
+      svg.appendChild(g);
+
+      const chip = el("button", `rrg-chip ${isSelected ? "active" : ""}`.trim());
+      chip.type = "button";
+      const badge = el("span", "rrg-num-badge", String(p.num));
+      badge.style.background = p.color;
+      chip.appendChild(badge);
+      chip.appendChild(el("span", "", p.name));
+      chip.appendChild(el("span", "rrg-chip-meta", `${p.ratio.toFixed(1)}/${p.mom.toFixed(1)}`));
+      chip.addEventListener("click", () => selectPoint(p.id));
+      legend.appendChild(chip);
+    }
+
+    renderRrgSelectedInfo(points);
   }
 
   function renderHistory() {
@@ -367,4 +502,3 @@
 
   init();
 })();
-
