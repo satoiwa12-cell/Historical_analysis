@@ -1,301 +1,286 @@
-"""Collect short-window (<=90d) J-Quants v2 free-tier snapshots as optional supplement."""
-
-from __future__ import annotations
-
 import argparse
+import json
 import os
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-
 import requests
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from scripts.utils.io_schema import (  # noqa: E402
-    ContractError,
-    EXIT_CONFIG,
-    EXIT_OK,
-    EXIT_PARTIAL,
-    atomic_write_json,
-    load_and_validate_config,
-)
-
-JST = timezone(timedelta(hours=9))
-DEFAULT_BASE_URL = "https://api.jquants.com/v2"
-FREE_TIER_MAX_DAYS = 90
-MAX_PAGES = 50
+BASE_URL = "https://api.jquants.com"
+BENCHMARK_ETF_CODE = "13060"
+FREE_LAG_DAYS = 84  # Freeプランの12週間遅延ガード
 
 
-def _now_jst_str() -> str:
-    return datetime.now(JST).strftime("%Y-%m-%d %H:%M:%S JST")
+@dataclass
+class FetchResult:
+    code: str
+    ok: bool
+    status: int
+    rows: list[dict[str, Any]]
+    category: str  # ok | empty | http_error | rate_limited | network_error | invalid_payload
+    detail: str = ""
+    attempts: int = 1
 
 
-def _pick_first(row: dict[str, Any], keys: tuple[str, ...], default: Any = None) -> Any:
-    for key in keys:
-        if key in row and row[key] is not None:
-            return row[key]
-    return default
+def normalize_code_5d(code: Any) -> str:
+    digits = "".join(ch for ch in str(code) if ch.isdigit())
+    if len(digits) == 4:
+        return f"{digits}0"
+    return digits
 
 
-def _to_float(val: Any, default: float | None = None) -> float | None:
-    if val is None or val == "":
-        return default
+def parse_iso_date(value: Any) -> date | None:
+    if not value or not isinstance(value, str):
+        return None
     try:
-        out = float(val)
-        return out if out == out else default
-    except (TypeError, ValueError):
-        return default
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
 
 
-def _request_json(url: str, headers: dict[str, str], params: dict[str, Any], retries: int = 2) -> dict[str, Any]:
-    backoff = 2.0
-    last_err: Exception | None = None
-    for attempt in range(retries):
+def extract_rows(payload: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(payload, dict):
+        return None
+    for key in ("data", "daily_quotes", "bars"):
+        val = payload.get(key)
+        if isinstance(val, list):
+            return [r for r in val if isinstance(r, dict)]
+    return None
+
+
+def compute_backoff_seconds(resp: requests.Response, attempt: int, base_wait: float) -> float:
+    retry_after = resp.headers.get("Retry-After", "").strip()
+    if retry_after.isdigit():
+        return max(float(retry_after), base_wait)
+    return min(120.0, base_wait * (2 ** attempt))
+
+
+def fetch_bars_daily(
+    session: requests.Session,
+    code: str,
+    date_from: str,
+    date_to: str,
+    max_retries: int = 3,
+    base_backoff: float = 15.0,
+) -> FetchResult:
+    url = f"{BASE_URL}/v2/equities/bars/daily"
+    params = {"code": code, "from": date_from, "to": date_to}
+    last_status = 0
+    last_detail = ""
+    last_cat = "network_error"
+
+    for attempt in range(1, max_retries + 1):
         try:
-            resp = requests.get(url, headers=headers, params=params, timeout=25)
-            if resp.status_code == 429:
-                time.sleep(backoff * (attempt + 1))
+            resp = session.get(url, params=params, timeout=25)
+        except requests.RequestException as exc:
+            last_detail = f"{type(exc).__name__}: {exc}"
+            last_cat = "network_error"
+            if attempt < max_retries:
+                time.sleep(min(60.0, base_backoff * attempt))
                 continue
-            resp.raise_for_status()
+            return FetchResult(code, False, 0, [], last_cat, last_detail, attempt)
+
+        last_status = resp.status_code
+        if resp.status_code == 429:
+            last_cat = "rate_limited"
+            last_detail = resp.text[:180].replace("\n", " ")
+            if attempt < max_retries:
+                time.sleep(compute_backoff_seconds(resp, attempt, base_backoff))
+                continue
+            return FetchResult(code, False, 429, [], last_cat, last_detail, attempt)
+
+        if resp.status_code != 200:
+            last_cat = "http_error"
+            last_detail = resp.text[:180].replace("\n", " ")
+            return FetchResult(code, False, resp.status_code, [], last_cat, last_detail, attempt)
+
+        try:
             payload = resp.json()
-            if not isinstance(payload, dict):
-                raise RuntimeError("J-Quants response is not a JSON object")
-            return payload
-        except Exception as exc:
-            last_err = exc
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if status_code in (400, 401, 403, 404):
-                break
-            time.sleep(backoff)
-    raise RuntimeError(f"J-Quants request failed: {last_err}")
+        except ValueError:
+            return FetchResult(code, False, 200, [], "invalid_payload", "invalid_json", attempt)
+
+        rows = extract_rows(payload)
+        if rows is None:
+            return FetchResult(code, False, 200, [], "invalid_payload", "missing_rows_list", attempt)
+        if not rows:
+            return FetchResult(code, False, 200, [], "empty", "zero_rows_in_window", attempt)
+        return FetchResult(code, True, 200, rows, "ok", "", attempt)
+
+    return FetchResult(code, False, last_status, [], last_cat, last_detail, max_retries)
 
 
-def _request_paginated_rows(
-    base_url: str,
-    paths_and_params: list[tuple[str, dict[str, Any]]],
-    headers: dict[str, str],
-    row_keys: tuple[str, ...],
-    sleep_sec: float,
-) -> list[dict[str, Any]]:
-    last_err: Exception | None = None
-    for path, base_params in paths_and_params:
-        url = f"{base_url}{path}"
-        rows: list[dict[str, Any]] = []
-        pagination_key: str | None = None
-        try:
-            for _ in range(MAX_PAGES):
-                params = dict(base_params)
-                if pagination_key:
-                    params["pagination_key"] = pagination_key
-                payload = _request_json(url, headers=headers, params=params)
+def load_target_codes(config_path: Path) -> list[str]:
+    if not config_path.exists():
+        return []
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    raw_sectors = cfg.get("sectors", {})
+    sector_items = raw_sectors.values() if isinstance(raw_sectors, dict) else raw_sectors
 
-                page_rows: list[dict[str, Any]] = []
-                for key in row_keys:
-                    candidate = payload.get(key)
-                    if isinstance(candidate, list):
-                        page_rows = [r for r in candidate if isinstance(r, dict)]
-                        break
-                rows.extend(page_rows)
-
-                next_key = payload.get("pagination_key") or payload.get("next_page_token")
-                if not next_key or str(next_key) == pagination_key:
-                    break
-                pagination_key = str(next_key)
-                if sleep_sec > 0:
-                    time.sleep(min(sleep_sec, 1.0))
-            return rows
-        except Exception as exc:
-            last_err = exc
+    codes: list[str] = []
+    for sec in sector_items:
+        if not isinstance(sec, dict):
             continue
-    raise RuntimeError(str(last_err) if last_err else "no J-Quants rows retrieved")
+        for key in ("codes", "tickers", "proxy_codes"):
+            vals = sec.get(key)
+            if isinstance(vals, list):
+                for raw in vals:
+                    norm = normalize_code_5d(raw)
+                    if norm and norm not in codes:
+                        codes.append(norm)
+    return codes
 
 
-def _build_dry_run_snapshot(config: dict[str, Any]) -> dict[str, Any]:
-    today = datetime.now(JST)
-    dates = [(today - timedelta(days=int(i * 1.4))).strftime("%Y-%m-%d") for i in range(65)][::-1]
-    bench = [{"date": d, "close": round(2750.0 + i * 1.2, 2), "turnover": 3_400_000_000_000.0} for i, d in enumerate(dates)]
-    prices: dict[str, list[dict[str, Any]]] = {}
-    fundamentals: dict[str, dict[str, Any]] = {}
-    for idx, sec in enumerate(config["sectors"]):
-        for p_idx, code in enumerate(sec["proxies"]):
-            base = 1500.0 + idx * 800.0 + p_idx * 300.0
-            prices[code] = [
-                {
-                    "date": d,
-                    "open": round(base * 0.995, 2),
-                    "high": round(base * 1.015, 2),
-                    "low": round(base * 0.975, 2),
-                    "close": round(base * (1.0 + 0.002 * i), 2),
-                    "volume": 1_500_000.0,
-                    "turnover": round(base * 1_500_000.0, 0),
-                }
-                for i, d in enumerate(dates)
-            ]
-            fundamentals[code] = {"disclosed_date": dates[-10], "bps": round(base / 1.15, 2), "div_forecast": 0.0}
-    return {
-        "fetched_at": _now_jst_str(),
-        "as_of_date": dates[-1],
-        "ok": True,
-        "tier": "dry_run",
-        "missing_codes": [],
-        "benchmark": bench,
-        "prices": prices,
-        "fundamentals": fundamentals,
-    }
+def max_row_date(rows: list[dict[str, Any]]) -> str | None:
+    dates: list[str] = []
+    for row in rows:
+        for k in ("Date", "date"):
+            d = parse_iso_date(row.get(k))
+            if d:
+                dates.append(d.isoformat())
+                break
+    return max(dates) if dates else None
 
 
-def _normalize_jq_code(code: str) -> str:
-    cleaned = code.strip()
-    if len(cleaned) == 4 and cleaned.isdigit():
-        return f"{cleaned}0"
-    return cleaned
-
-
-def collect_jquants(config: dict[str, Any], lookback_years: int, sleep_sec: float, dry_run: bool) -> tuple[dict[str, Any], int]:
-    now_jst = datetime.now(JST)
-    as_of_date = now_jst.strftime("%Y-%m-%d")
-
-    if dry_run:
-        return _build_dry_run_snapshot(config), EXIT_OK
-
-    api_key = os.environ.get("JQUANTS_API_KEY", "").strip()
-    if not api_key:
-        return {
-            "fetched_at": _now_jst_str(),
-            "as_of_date": as_of_date,
-            "ok": False,
-            "tier": "v2_free_12w_supplement",
-            "error": "JQUANTS_API_KEY not set",
-            "missing_codes": [],
-            "benchmark": [],
-            "prices": {},
-            "fundamentals": {},
-        }, EXIT_PARTIAL
-
-    base_url = os.environ.get("JQUANTS_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
-    headers = {"x-api-key": api_key}
-    days = min(max(30, lookback_years * 365), FREE_TIER_MAX_DAYS)
-    date_from = (now_jst - timedelta(days=days)).strftime("%Y%m%d")
-    date_to = now_jst.strftime("%Y%m%d")
-
-    benchmark: list[dict[str, Any]] = []
-    bench_error: str | None = None
+def load_previous_snapshot(path: Path) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
     try:
-        bench_rows = _request_paginated_rows(
-            base_url=base_url,
-            paths_and_params=[
-                ("/indices/bars/daily/topix", {"from": date_from, "to": date_to}),
-                ("/indices/bars/daily", {"code": "0000", "from": date_from, "to": date_to}),
-                ("/indices/topix", {"from": date_from, "to": date_to}),
-            ],
-            headers=headers,
-            row_keys=("data", "info", "topix", "indices", "daily_quotes"),
-            sleep_sec=sleep_sec,
-        )
-        dedup_bench: dict[str, dict[str, Any]] = {}
-        for r in bench_rows:
-            d_str = str(_pick_first(r, ("Date", "date"), ""))[:10]
-            close_val = _to_float(_pick_first(r, ("C", "Close", "c", "close")))
-            if not d_str or close_val is None:
-                continue
-            turnover_val = _to_float(_pick_first(r, ("Va", "TurnoverValue", "va", "turnover")), 0.0) or 0.0
-            dedup_bench[d_str] = {"date": d_str, "close": close_val, "turnover": turnover_val}
-        benchmark = [dedup_bench[k] for k in sorted(dedup_bench.keys())]
-    except Exception as exc:
-        bench_error = str(exc)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
 
-    codes = list(dict.fromkeys(code for sec in config["sectors"] for code in sec["proxies"]))
-    prices: dict[str, list[dict[str, Any]]] = {}
-    fundamentals: dict[str, dict[str, Any]] = {}
-    missing_codes: list[str] = []
 
-    for code in codes:
-        query_code = _normalize_jq_code(code)
-        try:
-            quotes = _request_paginated_rows(
-                base_url=base_url,
-                paths_and_params=[
-                    ("/equities/bars/daily", {"code": query_code, "from": date_from, "to": date_to}),
-                    ("/prices/daily_quotes", {"code": query_code, "from": date_from, "to": date_to}),
-                ],
-                headers=headers,
-                row_keys=("data", "info", "daily_quotes"),
-                sleep_sec=sleep_sec,
-            )
-            dedup_series: dict[str, dict[str, Any]] = {}
-            for q in quotes:
-                d_str = str(_pick_first(q, ("Date", "date"), ""))[:10]
-                close_val = _to_float(_pick_first(q, ("AdjC", "AdjustmentClose", "C", "Close", "close")))
-                if not d_str or close_val is None:
-                    continue
-                open_val = _to_float(_pick_first(q, ("AdjO", "AdjustmentOpen", "O", "Open", "open")), close_val) or close_val
-                high_val = _to_float(_pick_first(q, ("AdjH", "AdjustmentHigh", "H", "High", "high")), close_val) or close_val
-                low_val = _to_float(_pick_first(q, ("AdjL", "AdjustmentLow", "L", "Low", "low")), close_val) or close_val
-                vol_val = _to_float(_pick_first(q, ("AdjVo", "AdjustmentVolume", "Vo", "Volume", "volume")), 0.0) or 0.0
-                turnover_val = _to_float(_pick_first(q, ("Va", "TurnoverValue", "turnover")))
-                if turnover_val is None:
-                    turnover_val = close_val * vol_val
-                dedup_series[d_str] = {
-                    "date": d_str,
-                    "open": open_val,
-                    "high": high_val,
-                    "low": low_val,
-                    "close": close_val,
-                    "volume": vol_val,
-                    "turnover": turnover_val,
-                }
-            series = [dedup_series[k] for k in sorted(dedup_series.keys())]
-            if series:
-                prices[code] = series
-            else:
-                missing_codes.append(code)
-            if sleep_sec > 0:
-                time.sleep(sleep_sec)
-        except Exception:
-            missing_codes.append(code)
+def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    tmp_path.write_text(text, encoding="utf-8")
+    os.replace(tmp_path, path)
 
-    ok = bool(prices or benchmark)
-    snapshot: dict[str, Any] = {
-        "fetched_at": _now_jst_str(),
-        "as_of_date": benchmark[-1]["date"] if benchmark else as_of_date,
-        "ok": ok,
-        "tier": "v2_free_12w_supplement",
-        "missing_codes": missing_codes,
-        "benchmark": benchmark,
-        "prices": prices,
-        "fundamentals": fundamentals,
-    }
-    if not ok and bench_error:
-        snapshot["error"] = bench_error
 
-    exit_code = EXIT_OK if (prices and benchmark and not missing_codes) else EXIT_PARTIAL
-    return snapshot, exit_code
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Collect J-Quants V2 snapshot (Free-plan safe)")
+    p.add_argument("--config", default=os.environ.get("JP_SECTORS_CONFIG", "config/jp_sectors.json"))
+    p.add_argument("--out", default=os.environ.get("JQUANTS_OUT_PATH", "data/raw/jquants_snapshot.json"))
+    p.add_argument("--lookback-days", type=int, default=int(os.environ.get("JQUANTS_LOOKBACK_DAYS", "120")))
+    p.add_argument("--sleep-sec", type=float, default=float(os.environ.get("JQUANTS_SLEEP_SEC", "12.5")))
+    p.add_argument("--codes", default="", help="Comma-separated override codes (4 or 5 digits)")
+    p.add_argument("--dry-run", action="store_true", help="Validate config/window without API calls")
+    return p.parse_args()
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Collect J-Quants v2 free-tier supplement.")
-    parser.add_argument("--config", type=Path, default=ROOT / "config/jp_sectors.json")
-    parser.add_argument("--out", type=Path, default=ROOT / "data/raw/jquants_snapshot.json")
-    parser.add_argument("--lookback-years", type=int, default=5)
-    parser.add_argument("--sleep-sec", type=float, default=1.5)
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parse_args()
+    api_key = os.environ.get("JQUANTS_API_KEY", "").strip()
+    if not api_key and not args.dry_run:
+        print("JQUANTS_API_KEY is missing", file=sys.stderr)
+        return 10
 
-    try:
-        config = load_and_validate_config(args.config)
-    except ContractError as exc:
-        print(f"[CONFIG ERROR] {exc}", file=sys.stderr)
-        return EXIT_CONFIG
+    today_utc = datetime.now(timezone.utc).date()
+    max_allowed_to = today_utc - timedelta(days=FREE_LAG_DAYS)
+    date_to = max_allowed_to.isoformat()
+    date_from = (max_allowed_to - timedelta(days=max(1, args.lookback_days))).isoformat()
 
-    snapshot, exit_code = collect_jquants(config, args.lookback_years, args.sleep_sec, args.dry_run)
-    atomic_write_json(args.out, snapshot, allow_nan=False)
-    print(f"[OK] wrote {args.out} (ok={snapshot.get('ok')}, exit={exit_code})")
-    return exit_code
+    if args.codes.strip():
+        codes = [normalize_code_5d(c) for c in args.codes.split(",") if normalize_code_5d(c)]
+    else:
+        codes = load_target_codes(Path(args.config))
+
+    if not codes:
+        print("No target codes loaded", file=sys.stderr)
+        return 10
+
+    out_path = Path(args.out)
+    prev_snapshot = load_previous_snapshot(out_path)
+
+    if args.dry_run:
+        print(json.dumps({"dry_run": True, "window": {"from": date_from, "to": date_to}, "codes": codes}, ensure_ascii=False))
+        return 0
+
+    session = requests.Session()
+    session.headers.update({"x-api-key": api_key})
+
+    bm_res = fetch_bars_daily(session, BENCHMARK_ETF_CODE, date_from, date_to)
+    time.sleep(max(0.0, args.sleep_sec))
+
+    prices: dict[str, list[dict[str, Any]]] = {}
+    missing_codes: list[str] = []
+    diagnostics: dict[str, dict[str, Any]] = {}
+    error_counts: dict[str, int] = {}
+
+    for code in codes:
+        res = fetch_bars_daily(session, code, date_from, date_to)
+        last_dt = max_row_date(res.rows) if res.rows else None
+        diagnostics[code] = {
+            "ok": res.ok,
+            "status": res.status,
+            "category": res.category,
+            "row_count": len(res.rows),
+            "last_date": last_dt,
+            "attempts": res.attempts,
+            "detail": res.detail,
+        }
+        if res.ok:
+            prices[code] = res.rows
+        else:
+            missing_codes.append(code)
+            error_counts[res.category] = error_counts.get(res.category, 0) + 1
+        time.sleep(max(0.0, args.sleep_sec))
+
+    core_ok = bm_res.ok and len(prices) > 0
+    fallback_used = False
+    stale_days: int | None = None
+
+    benchmark_block = {
+        "code": BENCHMARK_ETF_CODE,
+        "ok": bm_res.ok,
+        "status": bm_res.status,
+        "category": bm_res.category,
+        "last_date": max_row_date(bm_res.rows) if bm_res.rows else None,
+        "rows": bm_res.rows,
+    }
+
+    if not core_ok and prev_snapshot and isinstance(prev_snapshot.get("prices"), dict) and prev_snapshot["prices"]:
+        prices = prev_snapshot["prices"]
+        prev_bm = prev_snapshot.get("benchmark") if isinstance(prev_snapshot.get("benchmark"), dict) else {}
+        benchmark_block["rows"] = prev_bm.get("rows", [])
+        benchmark_block["fallback_from_fetched_at"] = prev_snapshot.get("fetched_at_utc")
+        fallback_used = True
+        prev_dt = parse_iso_date(prev_bm.get("last_date")) or parse_iso_date(str(prev_snapshot.get("fetched_at_utc", "")))
+        if prev_dt:
+            stale_days = max(0, (today_utc - prev_dt).days)
+
+    snapshot = {
+        "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
+        "window": {"from": date_from, "to": date_to, "free_lag_days": FREE_LAG_DAYS},
+        "jquants_ok": bool(core_ok),
+        "topix_index_available": False,
+        "benchmark_mode": "etf_13060_proxy",
+        "fallback_used": fallback_used,
+        "stale_days": stale_days,
+        "summary": {
+            "requested_codes": len(codes),
+            "fetched_ok_codes": len(prices),
+            "missing_count": len(missing_codes),
+            "error_counts": error_counts,
+        },
+        "benchmark": benchmark_block,
+        "prices": prices,
+        "missing_codes": missing_codes,
+        "diagnostics": diagnostics,
+    }
+
+    atomic_write_json(out_path, snapshot)
+
+    if not core_ok and not fallback_used:
+        return 20
+    if missing_codes or fallback_used or not bm_res.ok:
+        return 30
+    return 0
 
 
 if __name__ == "__main__":
