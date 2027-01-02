@@ -109,7 +109,7 @@ html, body {
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   margin-top: 8px;
 }
@@ -389,6 +389,37 @@ svg.rrg-svg {
   font-size: 10px;
 }
 
+.trend-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+
+svg.trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: #0d1320;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.trend-axis-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .table-wrap { overflow-x: auto; }
 
 table {
@@ -565,4 +596,3 @@ thead th:first-child {
 .hidden { display: none; }
 .modal-backdrop.hidden { display: none; }
 .empty-msg { color: var(--muted); text-align: center; padding: 20px 10px; }
-
