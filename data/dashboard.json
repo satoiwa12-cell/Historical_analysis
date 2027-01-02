@@ -2,7 +2,7 @@
   "meta": {
     "system": "cyclical-jp",
     "as_of_date": "2026-12-30",
-    "updated_at": "2027-01-02 09:55:06 JST",
+    "updated_at": "2027-01-02 10:30:26 JST",
     "lookback_short_years": 5,
     "lookback_long_years": 15,
     "data_status": {
@@ -48,7 +48,7 @@
       "val": null,
       "mom_pct": 0.0,
       "last_obs_date": null,
-      "status": "ID未設定"
+      "status": "取得待ち"
     }
   },
   "sectors": [
