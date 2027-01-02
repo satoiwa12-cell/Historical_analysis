@@ -20,6 +20,7 @@
       <button class="tab-btn active" data-tab="ranking" role="tab">セクター順位</button>
       <button class="tab-btn" data-tab="rrg" role="tab">RRGマップ</button>
       <button class="tab-btn" data-tab="history" role="tab">長期・検証</button>
+      <button class="tab-btn" data-tab="trends" role="tab">推移</button>
     </div>
   </header>
 
@@ -95,6 +96,25 @@
             <tbody id="backtest-tbody"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-trends" class="hidden">
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">マクロ5指標 推移</div>
+          <div class="panel-note" id="trends-meta">確認中...</div>
+        </div>
+        <div class="toolbar" id="trend-metric-chips">
+          <button class="chip active" data-metric="usdjpy" type="button">USD/JPY</button>
+          <button class="chip" data-metric="jgb_10y" type="button">10年国債</button>
+          <button class="chip" data-metric="taiwan_idx" type="button">台湾加権</button>
+          <button class="chip" data-metric="order_inv_ratio" type="button">受注/在庫比</button>
+          <button class="chip" data-metric="jp_iip" type="button">国内製造業</button>
+        </div>
+        <div class="trend-summary" id="trend-summary"></div>
+        <svg id="trend-svg" class="trend-svg" viewBox="0 0 640 240" aria-label="マクロ指標推移グラフ"></svg>
+        <div class="trend-axis-foot" id="trend-axis-foot"></div>
       </div>
     </section>
   </main>
