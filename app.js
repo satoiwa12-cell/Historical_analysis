@@ -11,9 +11,35 @@
     "#fb923c",
   ];
 
+  const FALLBACK_GLOSSARY = [
+    {
+      id: "total_score",
+      label: "総合スコア（0〜100点）",
+      scope: ["RANKING"],
+      summary: "RRG/フロー(35) + 外需トリガー(30) + PBR評価(20) + 外部環境(15) の合算スコア。",
+      formula_or_rule: "最大100点。70点以上が上位候補の目安。",
+      how_to_read: "内訳バーの偏り（RRG主導か外需主導か）と鮮度バッジを併読する。",
+      caveats: "売買指示ではなく優先度指標。",
+    },
+    {
+      id: "rrg_quadrant",
+      label: "RRG 4象限",
+      scope: ["RRG", "RANKING"],
+      summary: "基準100に対する相対水準（Ratio）と勢い（Momentum）の4象限マップ。",
+      formula_or_rule: "右上: Leading / 左上: Improving / 右下: Weakening / 左下: Lagging。",
+      how_to_read: "Improving → Leading への遷移を順張り候補として見る。",
+      caveats: "13060 代替基準時は TOPIX 指数と微差が出ることがある。",
+    },
+  ];
+
   const state = {
     dashboard: null,
     history: null,
+    glossary: [],
+    glossaryScope: "ALL",
+    glossaryQuery: "",
+    glossaryOpenIds: new Set(),
+    glossaryHighlightId: null,
     filter: "all",
     sort: "score_desc",
     openIds: new Set(),
@@ -221,7 +247,9 @@
       dGrid.appendChild(el("div", "", `Ratio: ${det.rrg_ratio ?? "-"}`));
       dGrid.appendChild(el("div", "", `Mom: ${det.rrg_momentum ?? "-"}`));
       panel.appendChild(dGrid);
-      panel.appendChild(el("div", "", `トリガー: ${det.trigger_label || "-"}`, { style: "margin-top:6px;" }));
+      const trigLine = el("div", "", `トリガー: ${det.trigger_label || "-"}`);
+      trigLine.style.marginTop = "6px";
+      panel.appendChild(trigLine);
       card.appendChild(panel);
 
       listEl.appendChild(card);
@@ -293,7 +321,7 @@
     axis100X.textContent = "Ratio 100";
     svg.appendChild(axis100X);
 
-    const axis100Y = addSvg("text", { x: pad + 4, y: midY - 6, fill: "#64748b", "font-size": "10" });
+    const axis100Y = addSvg("text", { x: pad + 4, y: midY - 14, fill: "#64748b", "font-size": "10" });
     axis100Y.textContent = "Mom 100";
     svg.appendChild(axis100Y);
 
@@ -429,7 +457,9 @@
     regEl.className = "";
     regEl.replaceChildren();
     regEl.appendChild(el("div", "", `在庫/受注比: ${oi.regime_label || "-"}（15年分位 ${oi.percentile_15y ?? "-"}% / 基準 ${oi.last_obs_date || "-"}）`));
-    regEl.appendChild(el("div", "", `10年国債レジーム: 15年分位 ${jgb.percentile_15y ?? "-"}% / シフト警告: ${jgb.regime_shift_flag ? "あり" : "なし"}`, { style: "margin-top:4px;" }));
+    const jgbLine = el("div", "", `10年国債レジーム: 15年分位 ${jgb.percentile_15y ?? "-"}% / シフト警告: ${jgb.regime_shift_flag ? "あり" : "なし"}`);
+    jgbLine.style.marginTop = "4px";
+    regEl.appendChild(jgbLine);
 
     const nameMap = {};
     for (const s of state.dashboard?.sectors || []) nameMap[s.id] = s.name;
@@ -449,6 +479,106 @@
     }
   }
 
+  function renderGlossary() {
+    const listEl = document.getElementById("glossary-list");
+    listEl.replaceChildren();
+
+    const q = state.glossaryQuery.trim().toLowerCase();
+    const scope = state.glossaryScope;
+
+    const items = state.glossary.filter((entry) => {
+      const scopes = Array.isArray(entry.scope) ? entry.scope : [];
+      const scopeOk = scope === "ALL" || scopes.includes(scope);
+      if (!scopeOk) return false;
+      if (!q) return true;
+      const hay = [
+        entry.id,
+        entry.label,
+        scopes.join(" "),
+        entry.summary,
+        entry.formula_or_rule,
+        entry.how_to_read,
+        entry.caveats,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (items.length === 0) {
+      listEl.appendChild(el("div", "empty-msg", "該当する用語が見つかりません"));
+      return;
+    }
+
+    for (const entry of items) {
+      const isOpen = state.glossaryOpenIds.has(entry.id) || entry.id === state.glossaryHighlightId;
+      const isHighlight = entry.id === state.glossaryHighlightId;
+      const card = el(
+        "article",
+        `glossary-card ${isOpen ? "open" : ""} ${isHighlight ? "highlight" : ""}`.trim()
+      );
+      card.dataset.entryId = entry.id;
+
+      const top = el("div", "glossary-top");
+      top.addEventListener("click", () => {
+        if (state.glossaryOpenIds.has(entry.id)) state.glossaryOpenIds.delete(entry.id);
+        else state.glossaryOpenIds.add(entry.id);
+        renderGlossary();
+      });
+
+      const left = el("div");
+      left.appendChild(el("div", "glossary-label", entry.label || entry.id));
+      const tags = el("div", "tags");
+      for (const sc of entry.scope || []) {
+        tags.appendChild(el("span", "tag", sc));
+      }
+      left.appendChild(tags);
+      left.appendChild(el("div", "glossary-summary", entry.summary || ""));
+
+      top.appendChild(left);
+      top.appendChild(el("span", "glossary-toggle", isOpen ? "閉じる" : "詳細"));
+      card.appendChild(top);
+
+      const detail = el("div", "glossary-detail");
+      const sections = [
+        ["算出・定義", entry.formula_or_rule],
+        ["読み方", entry.how_to_read],
+        ["注意点", entry.caveats],
+      ];
+      for (const [title, body] of sections) {
+        if (!body) continue;
+        detail.appendChild(el("div", "glossary-sec-title", title));
+        detail.appendChild(el("div", "", body));
+      }
+      card.appendChild(detail);
+
+      listEl.appendChild(card);
+    }
+
+    if (state.glossaryHighlightId) {
+      const target = listEl.querySelector(`[data-entry-id="${state.glossaryHighlightId}"]`);
+      if (target) target.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function openGlossary(highlightId = null) {
+    state.glossaryHighlightId = highlightId;
+    if (highlightId) {
+      state.glossaryOpenIds.add(highlightId);
+      state.glossaryScope = "ALL";
+      document.querySelectorAll("#glossary-scopes .chip").forEach((c) => {
+        c.classList.toggle("active", c.dataset.scope === "ALL");
+      });
+    }
+    document.getElementById("glossary-modal").classList.remove("hidden");
+    renderGlossary();
+  }
+
+  function closeGlossary() {
+    document.getElementById("glossary-modal").classList.add("hidden");
+    state.glossaryHighlightId = null;
+  }
+
   function bindEvents() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -462,10 +592,10 @@
       });
     });
 
-    document.querySelectorAll(".chip").forEach((chip) => {
+    document.querySelectorAll("#tab-ranking .chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         state.filter = chip.dataset.filter;
-        document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+        document.querySelectorAll("#tab-ranking .chip").forEach((c) => c.classList.toggle("active", c === chip));
         renderSectorList();
       });
     });
@@ -473,6 +603,35 @@
     document.getElementById("sort-select").addEventListener("change", (e) => {
       state.sort = e.target.value;
       renderSectorList();
+    });
+
+    document.getElementById("open-glossary-btn").addEventListener("click", () => openGlossary(null));
+    document.getElementById("close-glossary-btn").addEventListener("click", closeGlossary);
+
+    const modal = document.getElementById("glossary-modal");
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeGlossary();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.classList.contains("hidden")) {
+        closeGlossary();
+      }
+    });
+
+    document.getElementById("glossary-search").addEventListener("input", (e) => {
+      state.glossaryQuery = e.target.value;
+      renderGlossary();
+    });
+
+    document.querySelectorAll("#glossary-scopes .chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        state.glossaryScope = chip.dataset.scope;
+        document.querySelectorAll("#glossary-scopes .chip").forEach((c) => {
+          c.classList.toggle("active", c === chip);
+        });
+        renderGlossary();
+      });
     });
   }
 
@@ -497,6 +656,18 @@
       }
     } catch (_) {
       state.history = null;
+    }
+
+    try {
+      const gRes = await fetch("data/glossary.json", { cache: "no-store" });
+      if (gRes.ok) {
+        const gJson = await gRes.json();
+        state.glossary = Array.isArray(gJson.entries) ? gJson.entries : FALLBACK_GLOSSARY;
+      } else {
+        state.glossary = FALLBACK_GLOSSARY;
+      }
+    } catch (_) {
+      state.glossary = FALLBACK_GLOSSARY;
     }
   }
 
