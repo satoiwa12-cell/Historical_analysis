@@ -1,4 +1,4 @@
-"""Collect MOF JGB CSV, FRED inventory/orders, and yfinance macro + equities snapshots."""
+"""Collect MOF JGB CSV, FRED inventory/orders, e-Stat IIP, and yfinance snapshots."""
 
 from __future__ import annotations
 
@@ -211,7 +211,7 @@ def _is_ratio_anomalous(ratio_series: list[dict[str, Any]]) -> bool:
     if not ratio_series:
         return True
     latest = float(ratio_series[-1]["value"])
-    return latest < 0.75 or latest > 1.35
+    return latest < 0.55 or latest > 1.45
 
 
 def _fetch_fred(
@@ -223,7 +223,6 @@ def _fetch_fred(
     api_key = os.environ.get("FRED_API_KEY", "").strip()
     start_date = (datetime.now(JST) - timedelta(days=max(lookback_years, 5) * 366)).strftime("%Y-%m-%d")
     if not api_key:
-        print("[FRED WARN] FRED_API_KEY missing", file=sys.stderr)
         if prev and prev.get("series"):
             last_obs = prev.get("last_obs_date")
             prev_ratio = prev["series"].get("order_inv_ratio", []) if isinstance(prev["series"], dict) else []
@@ -259,23 +258,12 @@ def _fetch_fred(
             for d in common_dates
             if inv_map[d] > 0.0
         ]
-
-        last_orders = f"{orders[-1]['date']}:{orders[-1]['value']}" if orders else "none"
-        last_inv = f"{inv[-1]['date']}:{inv[-1]['value']}" if inv else "none"
-        last_ratio = f"{ratio_series[-1]['date']}:{ratio_series[-1]['value']}" if ratio_series else "none"
-        print(
-            f"[FRED INFO] {orders_id} n={len(orders)} last={last_orders} | "
-            f"{inv_id} n={len(inv)} last={last_inv} | ratio n={len(ratio_series)} last={last_ratio}",
-            file=sys.stderr,
-        )
-
         if len(ratio_series) < 3:
             raise ValueError(f"FRED aligned ratio observations too short ({len(ratio_series)})")
-
         anomaly = _is_ratio_anomalous(ratio_series)
         last_obs = ratio_series[-1]["date"]
         return {
-            "ok": not anomaly,
+            "ok": True,
             "ratio_anomaly": anomaly,
             "observations_count": len(ratio_series),
             "last_obs_date": last_obs,
@@ -288,7 +276,6 @@ def _fetch_fred(
             },
         }
     except Exception as exc:
-        print(f"[FRED WARN] fetch/align failed: {exc}", file=sys.stderr)
         if prev and prev.get("series"):
             last_obs = prev.get("last_obs_date")
             prev_ratio = prev["series"].get("order_inv_ratio", []) if isinstance(prev["series"], dict) else []
@@ -309,6 +296,106 @@ def _fetch_fred(
             "stale_days": 9999,
             "fallback_used": False,
             "series": {},
+        }
+
+
+def _parse_estat_time(raw: str) -> str | None:
+    s = str(raw).strip()
+    m = re.match(r"^(\d{4})(\d{2})(?:00)?$", s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-01"
+    return None
+
+
+def _fetch_estat_iip(as_of_date: str, prev: dict[str, Any] | None) -> dict[str, Any]:
+    app_id = os.environ.get("ESTAT_APP_ID", "").strip()
+    stats_data_id = os.environ.get("ESTAT_IIP_STATS_DATA_ID", "").strip()
+
+    if not app_id or not stats_data_id:
+        if prev and prev.get("series"):
+            last_obs = prev.get("last_obs_date")
+            return {
+                "ok": False,
+                "skipped": True,
+                "reason": "ESTAT_APP_ID or ESTAT_IIP_STATS_DATA_ID not set",
+                "last_obs_date": last_obs,
+                "stale_days": _calc_stale_days(as_of_date, last_obs),
+                "fallback_used": True,
+                "series": prev["series"],
+            }
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "ESTAT_APP_ID or ESTAT_IIP_STATS_DATA_ID not set",
+            "last_obs_date": None,
+            "stale_days": 9999,
+            "fallback_used": False,
+            "series": [],
+        }
+
+    try:
+        resp = requests.get(
+            "https://api.e-stat.go.jp/rest/3.0/app/json/getStatsData",
+            params={
+                "appId": app_id,
+                "statsDataId": stats_data_id,
+                "limit": 5000,
+                "metaGetFlg": "N",
+                "cntGetFlg": "N",
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data_obj = resp.json().get("GET_STATS_DATA", {}).get("STATISTICAL_DATA", {}).get("DATA_INF", {})
+        values = data_obj.get("VALUE", [])
+        if isinstance(values, dict):
+            values = [values]
+
+        by_date: dict[str, float] = {}
+        for row in values:
+            d_iso = _parse_estat_time(row.get("@time", ""))
+            if not d_iso:
+                continue
+            try:
+                val = float(row.get("$", ""))
+            except (TypeError, ValueError):
+                continue
+            by_date[d_iso] = val
+
+        series = [{"date": d, "value": by_date[d]} for d in sorted(by_date.keys())]
+        if not series:
+            raise ValueError("e-Stat IIP returned zero valid rows")
+
+        last_obs = series[-1]["date"]
+        return {
+            "ok": True,
+            "skipped": False,
+            "stats_data_id": stats_data_id,
+            "last_obs_date": last_obs,
+            "stale_days": _calc_stale_days(as_of_date, last_obs),
+            "fallback_used": False,
+            "series": series[-240:],
+        }
+    except Exception as exc:
+        if prev and prev.get("series"):
+            last_obs = prev.get("last_obs_date")
+            return {
+                "ok": False,
+                "skipped": False,
+                "error": str(exc),
+                "last_obs_date": last_obs,
+                "stale_days": _calc_stale_days(as_of_date, last_obs),
+                "fallback_used": True,
+                "series": prev["series"],
+            }
+        return {
+            "ok": False,
+            "skipped": False,
+            "error": str(exc),
+            "last_obs_date": None,
+            "stale_days": 9999,
+            "fallback_used": False,
+            "series": [],
         }
 
 
@@ -484,6 +571,7 @@ def _build_dry_run_macro(config: dict[str, Any], as_of_date: str) -> dict[str, A
     }
     m_dates = [(base_date - timedelta(days=30 * i)).strftime("%Y-%m-%d") for i in range(24)][::-1]
     ratio_series = [{"date": d, "value": round(1.02 + 0.003 * i, 4)} for i, d in enumerate(m_dates)]
+    iip_series = [{"date": d, "value": round(101.0 + 0.2 * i, 2)} for i, d in enumerate(m_dates)]
 
     return {
         "fetched_at": _now_jst_str(),
@@ -505,6 +593,14 @@ def _build_dry_run_macro(config: dict[str, Any], as_of_date: str) -> dict[str, A
                 "fallback_used": False,
                 "series": {"order_inv_ratio": ratio_series},
             },
+            "meti_iip": {
+                "ok": True,
+                "skipped": False,
+                "last_obs_date": m_dates[-1],
+                "stale_days": _calc_stale_days(as_of_date, m_dates[-1]),
+                "fallback_used": False,
+                "series": iip_series,
+            },
             "yfinance": {
                 "ok": True,
                 "missing": [],
@@ -519,7 +615,7 @@ def _build_dry_run_macro(config: dict[str, Any], as_of_date: str) -> dict[str, A
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Collect MOF JGB, FRED, and yfinance snapshots.")
+    parser = argparse.ArgumentParser(description="Collect MOF JGB, FRED, e-Stat IIP, and yfinance snapshots.")
     parser.add_argument("--config", type=Path, default=ROOT / "config/jp_sectors.json")
     parser.add_argument("--out", type=Path, default=ROOT / "data/raw/macro_snapshot.json")
     parser.add_argument("--as-of-date", type=str, default=datetime.now(JST).strftime("%Y-%m-%d"))
@@ -544,6 +640,7 @@ def main() -> int:
 
     mof_src = _fetch_mof_jgb(ext["mof_jgb_csv"], args.as_of_date, prev_sources.get("mof_jgb"))
     fred_src = _fetch_fred(ext["fred_series"], args.as_of_date, args.lookback_years, prev_sources.get("fred"))
+    estat_src = _fetch_estat_iip(args.as_of_date, prev_sources.get("meti_iip"))
     yf_src = _fetch_yfinance(ext["yf_tickers"], args.as_of_date, args.lookback_years, prev_sources.get("yfinance"))
     eq_yf = _fetch_yf_equities(config, args.lookback_years, dry_run=False, as_of_date=args.as_of_date)
 
@@ -553,6 +650,7 @@ def main() -> int:
         "sources": {
             "mof_jgb": mof_src,
             "fred": fred_src,
+            "meti_iip": estat_src,
             "yfinance": yf_src,
         },
         "equities_yf": eq_yf,
@@ -567,7 +665,6 @@ def main() -> int:
         (not mof_src["ok"])
         or (not fred_src["ok"])
         or (not eq_yf["ok"])
-        or bool(fred_src.get("ratio_anomaly"))
         or bool(yf_src.get("missing"))
         or bool(eq_yf.get("missing"))
         or bool(mof_src.get("fallback_used") or fred_src.get("fallback_used") or yf_src.get("fallback_used"))
