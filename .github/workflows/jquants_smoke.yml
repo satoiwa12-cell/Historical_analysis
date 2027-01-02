@@ -1,1 +1,48 @@
+name: J-Quants Smoke Test
 
+on:
+  workflow_dispatch:
+    inputs:
+      from_date:
+        description: "Optional YYYY-MM-DD (blank = auto ~1y ago)"
+        required: false
+        default: ""
+      to_date:
+        description: "Optional YYYY-MM-DD (blank = auto ~1y ago)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jquants-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: python -m pip install requests
+
+      - name: Run J-Quants smoke test
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          JQUANTS_TEST_FROM: ${{ inputs.from_date }}
+          JQUANTS_TEST_TO: ${{ inputs.to_date }}
+        run: python scripts/jquants_smoke.py
+
+      - name: Upload smoke result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jquants-smoke-result
+          path: jquants_smoke_result.json
+          retention-days: 7
