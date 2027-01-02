@@ -35,7 +35,7 @@
   const state = {
     dashboard: null,
     history: null,
-    glossary: [],
+    glossary: FALLBACK_GLOSSARY,
     glossaryScope: "ALL",
     glossaryQuery: "",
     glossaryOpenIds: new Set(),
@@ -570,12 +570,16 @@
         c.classList.toggle("active", c.dataset.scope === "ALL");
       });
     }
-    document.getElementById("glossary-modal").classList.remove("hidden");
+    const modal = document.getElementById("glossary-modal");
+    if (!modal) return;
+    modal.classList.remove("hidden");
     renderGlossary();
   }
 
   function closeGlossary() {
-    document.getElementById("glossary-modal").classList.add("hidden");
+    const modal = document.getElementById("glossary-modal");
+    if (!modal) return;
+    modal.classList.add("hidden");
     state.glossaryHighlightId = null;
   }
 
@@ -662,12 +666,12 @@
       const gRes = await fetch("data/glossary.json", { cache: "no-store" });
       if (gRes.ok) {
         const gJson = await gRes.json();
-        state.glossary = Array.isArray(gJson.entries) ? gJson.entries : FALLBACK_GLOSSARY;
-      } else {
-        state.glossary = FALLBACK_GLOSSARY;
+        if (Array.isArray(gJson.entries) && gJson.entries.length > 0) {
+          state.glossary = gJson.entries;
+        }
       }
     } catch (_) {
-      state.glossary = FALLBACK_GLOSSARY;
+      // FALLBACK_GLOSSARY を維持
     }
   }
 
